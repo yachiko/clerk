@@ -2,7 +2,6 @@ name: CodeQL
 
 on:
   pull_request:
-    branches: [main]
   schedule:
     # Weekly re-scan so newly disclosed queries pick up regressions
     # even when there's no recent push.
