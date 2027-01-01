@@ -35,6 +35,16 @@ func errorDetail(err error) string {
 	return text
 }
 
+// changeErrorDetail is errorDetail for operations of several steps. It keeps
+// clerk's own account of the step that failed and of what was already changed.
+func changeErrorDetail(err error) string {
+	step, _, ok := strings.Cut(err.Error(), "operation error ") // where the SDK's text begins
+	if !ok {
+		return errorDetail(err)
+	}
+	return step + errorDetail(err)
+}
+
 func apiErrorDetail(code, message string) string {
 	// Put the denied action and resource before the caller, so that they
 	// survive truncation on narrow terminals.
