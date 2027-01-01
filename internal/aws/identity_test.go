@@ -9,8 +9,20 @@ import (
 )
 
 var _ = Describe("AWS identity", func() {
+	var fake *fakeAWS
+
 	BeforeEach(func() {
-		startFakeAWS(&fakeAWS{})
+		fake = &fakeAWS{}
+		startFakeAWS(fake)
+	})
+
+	It("rejects an unsupported backend without contacting AWS", func() {
+		// Without a region, loading the SDK config would fail first.
+		GinkgoT().Setenv("AWS_REGION", "")
+		_, err := NewClient(context.Background(), ClientOptions{Backend: "smm"})
+		Expect(err).To(MatchError(`unsupported backend "smm" (valid: ssm, secretsmanager)`))
+		Expect(fake.stsCalls).To(BeZero())
+		Expect(fake.calls).To(BeEmpty())
 	})
 
 	It("keeps the caller ARN on the client", func() {

@@ -27,8 +27,9 @@ type fakeCall struct {
 type fakeAWS struct {
 	respond func(operation string, input map[string]any) (int, any)
 
-	mu    sync.Mutex
-	calls []fakeCall
+	mu       sync.Mutex
+	calls    []fakeCall
+	stsCalls int
 }
 
 // startFakeAWS serves fake on a local endpoint and points the SDK at it, with
@@ -59,6 +60,9 @@ func (f *fakeAWS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer GinkgoRecover()
 	target := r.Header.Get("X-Amz-Target")
 	if target == "" {
+		f.mu.Lock()
+		f.stsCalls++
+		f.mu.Unlock()
 		w.Header().Set("Content-Type", "text/xml")
 		_, _ = fmt.Fprintf(w, `<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult><Arn>%s</Arn><UserId>AROAEXAMPLE:session</UserId><Account>123456789012</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`, fakeCallerARN)
 		return
