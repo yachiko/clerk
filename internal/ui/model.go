@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -1915,8 +1917,35 @@ func (m Model) copySecretAs(source, target string) tea.Cmd {
 	}
 }
 
+// typedText returns the text a key message adds to a dialog input, or "" for
+// keys that are not text. Pasted text arrives as one message with many runes;
+// control characters such as a trailing newline are dropped from it.
+func typedText(msg tea.KeyMsg) string {
+	if (msg.Type != tea.KeyRunes && msg.Type != tea.KeySpace) || msg.Alt {
+		return ""
+	}
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, string(msg.Runes))
+}
+
+// dropLastRune removes the last character of a dialog input.
+func dropLastRune(s string) string {
+	_, size := utf8.DecodeLastRuneInString(s)
+	return s[:len(s)-size]
+}
+
 // handleConfirmKeys handles keyboard input during confirmation
 func (m Model) handleConfirmKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if text := typedText(msg); text != "" {
+		m.state.Confirm.Input += text
+		m.state.Confirm.ErrorMsg = ""
+		return m, nil
+	}
+
 	switch msg.String() {
 	case "esc":
 		m.state.Confirm = ConfirmState{}
@@ -1959,19 +1988,14 @@ func (m Model) handleConfirmKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case "backspace":
 		if len(m.state.Confirm.Input) > 0 {
-			m.state.Confirm.Input = m.state.Confirm.Input[:len(m.state.Confirm.Input)-1]
+			m.state.Confirm.Input = dropLastRune(m.state.Confirm.Input)
 			m.state.Confirm.ErrorMsg = ""
 		}
 		return m, nil
 
-	default:
-		// Add character to input
-		if len(msg.String()) == 1 {
-			m.state.Confirm.Input += msg.String()
-			m.state.Confirm.ErrorMsg = ""
-		}
-		return m, nil
 	}
+
+	return m, nil
 }
 
 // loadVersionValues loads values for specific versions
@@ -1995,6 +2019,22 @@ func (m Model) loadVersionValues(paramName string, versions []int64) tea.Cmd {
 
 // handleLabelInput handles input during label operations
 func (m Model) handleLabelInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if text := typedText(msg); text != "" {
+		m.state.LabelInput += text
+		m.state.LabelSuggestionIndex = -1
+		m.updateLabelSuggestions()
+
+		// Real-time validation for add
+		if m.state.LabelAction == "add" {
+			if err := util.ValidateLabel(m.state.LabelInput); err != nil {
+				m.state.LabelError = err.Error()
+			} else {
+				m.state.LabelError = ""
+			}
+		}
+		return m, nil
+	}
+
 	switch msg.String() {
 	case "esc":
 		// Cancel label input
@@ -2053,30 +2093,15 @@ func (m Model) handleLabelInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case "backspace":
 		if len(m.state.LabelInput) > 0 {
-			m.state.LabelInput = m.state.LabelInput[:len(m.state.LabelInput)-1]
+			m.state.LabelInput = dropLastRune(m.state.LabelInput)
 			m.state.LabelSuggestionIndex = -1
 			m.updateLabelSuggestions()
 		}
 		return m, nil
 
-	default:
-		// Add character to input
-		if len(msg.String()) == 1 {
-			m.state.LabelInput += msg.String()
-			m.state.LabelSuggestionIndex = -1
-			m.updateLabelSuggestions()
-
-			// Real-time validation for add
-			if m.state.LabelAction == "add" {
-				if err := util.ValidateLabel(m.state.LabelInput); err != nil {
-					m.state.LabelError = err.Error()
-				} else {
-					m.state.LabelError = ""
-				}
-			}
-		}
-		return m, nil
 	}
+
+	return m, nil
 }
 
 // updateLabelSuggestions filters suggestions based on current input
@@ -2178,6 +2203,12 @@ func (m Model) executeLabelAction(action, label string, version int64) tea.Cmd {
 
 // handleTagInput handles input during tag operations
 func (m Model) handleTagInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if text := typedText(msg); text != "" {
+		m.state.TagInput += text
+		m.state.TagError = ""
+		return m, nil
+	}
+
 	switch msg.String() {
 	case "esc":
 		m.state.TagInputActive = false
@@ -2214,19 +2245,14 @@ func (m Model) handleTagInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case "backspace":
 		if len(m.state.TagInput) > 0 {
-			m.state.TagInput = m.state.TagInput[:len(m.state.TagInput)-1]
+			m.state.TagInput = dropLastRune(m.state.TagInput)
 		}
 		m.state.TagError = ""
 		return m, nil
 
-	default:
-		ch := msg.String()
-		if len(ch) == 1 {
-			m.state.TagInput += ch
-			m.state.TagError = ""
-		}
-		return m, nil
 	}
+
+	return m, nil
 }
 
 // executeTagAction performs the tag add/remove operation
