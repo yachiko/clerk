@@ -102,10 +102,10 @@ func runRefresh(cmd *cobra.Command, args []string) error {
 	newStats := cacheMgr.GetStats()
 
 	// Output result
-	return outputRefreshResult(prevStats, newStats, duration)
+	return outputRefreshResult(prevStats, newStats, duration, cfg.CacheTTL)
 }
 
-func outputRefreshResult(prev, current cache.CacheStats, duration time.Duration) error {
+func outputRefreshResult(prev, current cache.CacheStats, duration, ttl time.Duration) error {
 	if globalOpts.Output == "json" {
 		result := struct {
 			TotalParameters int     `json:"total_parameters"`
@@ -154,7 +154,11 @@ func outputRefreshResult(prev, current cache.CacheStats, duration time.Duration)
 
 	fmt.Printf("  Region: %s\n", current.Region)
 	fmt.Printf("  Duration: %.2fs\n", duration.Seconds())
-	fmt.Printf("  Cache valid until: %s\n", current.LastRefresh.Add(3*time.Hour).Format(time.RFC3339))
+	validUntil := "already expired (cache_ttl is 0)"
+	if ttl > 0 {
+		validUntil = current.LastRefresh.Add(ttl).Format(time.RFC3339)
+	}
+	fmt.Printf("  Cache valid until: %s\n", validUntil)
 
 	return nil
 }
