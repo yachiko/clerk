@@ -2,10 +2,12 @@ package ui
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/yachiko/clerk/internal/cache"
 )
 
@@ -138,5 +140,42 @@ func TestDescribeSecretsManagerUnmaskAndCopy(t *testing.T) {
 	m = runKey(t, m, 'x')
 	if m.state.DescribeValue != "sm-plaintext" {
 		t.Fatalf("unmasking gave %q", m.state.DescribeValue)
+	}
+}
+
+func TestSelectingVersionDecryptsOnlyThatVersion(t *testing.T) {
+	var decrypted []string
+	handler := func(target string, body []byte) (int, string) {
+		var in struct {
+			Name           string
+			WithDecryption bool
+		}
+		_ = json.Unmarshal(body, &in)
+		if target == "AmazonSSM.GetParameter" && in.WithDecryption {
+			decrypted = append(decrypted, in.Name)
+		}
+		return secureStringHandler(target, body)
+	}
+	m := openDescribe(t, newFakeAWSModel(t, "ssm", handler), cache.CacheEntry{Name: "/a", Type: "SecureString", Version: 2})
+
+	m = runKey(t, m, 'x')
+	if len(decrypted) != 1 || decrypted[0] != "/a:2" {
+		t.Fatalf("unmasking v2 decrypted %v, want only /a:2", decrypted)
+	}
+	got, cmd := m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	m = updateModel(t, got.(Model), cmd())
+	if len(decrypted) != 2 || decrypted[1] != "/a:1" || m.state.DescribeValue != "plaintext-v1" {
+		t.Fatalf("selecting v1 decrypted %v and shows %q", decrypted, m.state.DescribeValue)
+	}
+}
+
+func TestLateVersionFailureDoesNotDisturbSelectedVersion(t *testing.T) {
+	m := Model{state: State{
+		Mode: ViewModeDescribe, DescribeParamName: "/a", DescribeGeneration: 1, DescribeValueLoading: true,
+		DescribeHistory: []HistoryEntry{{Version: 2}, {Version: 1}}, HistoryIndex: 1,
+	}}
+	got, cmd := m.Update(versionValueLoadedMsg{name: "/a", generation: 1, version: 2, err: errors.New("denied")})
+	if cmd != nil || !got.(Model).state.DescribeValueLoading {
+		t.Fatal("a failure of another version stopped the selected version's loading state")
 	}
 }
