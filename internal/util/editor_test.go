@@ -3,7 +3,9 @@ package util
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -64,6 +66,111 @@ var _ = Describe("Editor", func() {
 			Expect(e.secureDelete(path)).To(Succeed())
 			_, err = os.Stat(path)
 			Expect(os.IsNotExist(err)).To(BeTrue())
+		})
+	})
+
+	Describe("default temp directory", func() {
+		var home, runtimeDir string
+
+		prepare := func() string {
+			GinkgoHelper()
+			session, err := NewEditor(EditorConfig{PreferredEditor: "true"}).Prepare("secret", ".txt")
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() { _ = session.Close() })
+			return session.path
+		}
+		expectPrivate := func(dir string) {
+			GinkgoHelper()
+			info, err := os.Lstat(dir)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(info.IsDir()).To(BeTrue())
+			if runtime.GOOS != "windows" {
+				Expect(info.Mode().Perm()).To(Equal(os.FileMode(0700)))
+			}
+		}
+
+		BeforeEach(func() {
+			home = testutil.IsolateHome(GinkgoT())
+			testutil.SetEnv(GinkgoT(), "USERPROFILE", home)
+			runtimeDir = testutil.TempDir(GinkgoT())
+			testutil.SetEnv(GinkgoT(), "XDG_RUNTIME_DIR", runtimeDir)
+		})
+
+		It("uses a private directory under XDG_RUNTIME_DIR", func() {
+			path := prepare()
+			Expect(filepath.Dir(path)).To(Equal(filepath.Join(runtimeDir, "clerk")))
+			expectPrivate(filepath.Dir(path))
+		})
+
+		DescribeTable("uses ~/.clerk/tmp without a usable XDG_RUNTIME_DIR",
+			func(value func() string) {
+				testutil.SetEnv(GinkgoT(), "XDG_RUNTIME_DIR", value())
+				path := prepare()
+				Expect(filepath.Dir(path)).To(Equal(filepath.Join(home, ".clerk", "tmp")))
+				expectPrivate(filepath.Dir(path))
+			},
+			Entry("unset", func() string { return "" }),
+			Entry("missing", func() string { return filepath.Join(runtimeDir, "missing") }),
+			Entry("a file", func() string { return testutil.TempFile(GinkgoT(), runtimeDir, "file", "") }),
+			Entry("relative", func() string { return "." }),
+		)
+
+		It("tightens an existing directory that others can access", func() {
+			if runtime.GOOS == "windows" {
+				Skip("permission bits do not apply")
+			}
+			dir := filepath.Join(runtimeDir, "clerk")
+			Expect(os.Mkdir(dir, 0700)).To(Succeed())
+			Expect(os.Chmod(dir, 0755)).To(Succeed())
+			Expect(filepath.Dir(prepare())).To(Equal(dir))
+			expectPrivate(dir)
+		})
+
+		It("never writes through a symlinked directory", func() {
+			if runtime.GOOS == "windows" {
+				Skip("creating symlinks needs extra privileges")
+			}
+			target := testutil.TempDir(GinkgoT())
+			Expect(os.Symlink(target, filepath.Join(runtimeDir, "clerk"))).To(Succeed())
+			Expect(filepath.Dir(prepare())).To(Equal(filepath.Join(home, ".clerk", "tmp")))
+
+			fallback := filepath.Join(home, ".clerk", "tmp")
+			Expect(os.RemoveAll(fallback)).To(Succeed())
+			Expect(os.Symlink(target, fallback)).To(Succeed())
+			_, err := NewEditor(EditorConfig{PreferredEditor: "true"}).Prepare("secret", ".txt")
+			Expect(err).To(MatchError(ContainSubstring("not a directory")))
+			Expect(os.ReadDir(target)).To(BeEmpty())
+		})
+
+		It("removes only leftover edit buffers older than a day", func() {
+			dir := filepath.Join(runtimeDir, "clerk")
+			Expect(os.Mkdir(dir, 0700)).To(Succeed())
+			age := func(name string, d time.Duration) string {
+				path := testutil.TempFile(GinkgoT(), dir, name, "secret")
+				Expect(os.Chtimes(path, time.Now().Add(-d), time.Now().Add(-d))).To(Succeed())
+				return path
+			}
+			leftover := age("clerk-old.txt", 25*time.Hour)
+			inUse := age("clerk-recent.txt", 23*time.Hour)
+			unrelated := age("other.txt", 25*time.Hour)
+
+			current := prepare()
+
+			Expect(leftover).NotTo(BeAnExistingFile())
+			Expect(inUse).To(BeAnExistingFile())
+			Expect(unrelated).To(BeAnExistingFile())
+			Expect(current).To(BeAnExistingFile())
+		})
+
+		It("leaves an explicit TempDir as it is", func() {
+			dir := testutil.TempDir(GinkgoT())
+			old := testutil.TempFile(GinkgoT(), dir, "clerk-old.txt", "")
+			Expect(os.Chtimes(old, time.Now().Add(-48*time.Hour), time.Now().Add(-48*time.Hour))).To(Succeed())
+			session, err := NewEditor(EditorConfig{PreferredEditor: "true", TempDir: dir}).Prepare("secret", ".txt")
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() { _ = session.Close() })
+			Expect(filepath.Dir(session.path)).To(Equal(dir))
+			Expect(old).To(BeAnExistingFile())
 		})
 	})
 
