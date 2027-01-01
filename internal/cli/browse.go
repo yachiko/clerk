@@ -3,6 +3,9 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -88,11 +91,33 @@ func runBrowse(cmd *cobra.Command, args []string) error {
 
 	// Create and run UI immediately - background refresh will load data
 	model := ui.NewModel(client, cacheMgr, cfg)
-	p := newBrowseProgram(model)
+	return runBrowseProgram(newBrowseProgram(model), func() {
+		// Best effort: clipboard tools also fail when the clipboard is empty.
+		_ = model.Close()
+	})
+}
+
+// runBrowseProgram runs the UI and calls cleanup on every way out. Bubble Tea
+// ends the program itself on SIGINT and SIGTERM; SIGHUP, sent when the terminal
+// is closed, would otherwise kill the process before cleanup could run.
+func runBrowseProgram(p *tea.Program, cleanup func()) error {
+	defer cleanup()
+
+	hangup := make(chan os.Signal, 1)
+	signal.Notify(hangup, syscall.SIGHUP)
+	defer signal.Stop(hangup)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-hangup:
+			p.Quit()
+		case <-done:
+		}
+	}()
 
 	if _, err := p.Run(); err != nil {
 		return fmt.Errorf("UI error: %w", err)
 	}
-
 	return nil
 }
