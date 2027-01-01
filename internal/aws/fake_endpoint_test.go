@@ -26,6 +26,8 @@ type fakeCall struct {
 // which returns an HTTP status and a JSON-encodable body.
 type fakeAWS struct {
 	respond func(operation string, input map[string]any) (int, any)
+	// denySTS makes GetCallerIdentity fail.
+	denySTS bool
 
 	mu       sync.Mutex
 	calls    []fakeCall
@@ -64,6 +66,11 @@ func (f *fakeAWS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.stsCalls++
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "text/xml")
+		if f.denySTS {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `<ErrorResponse><Error><Code>AccessDenied</Code><Message>denied</Message></Error></ErrorResponse>`)
+			return
+		}
 		_, _ = fmt.Fprintf(w, `<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult><Arn>%s</Arn><UserId>AROAEXAMPLE:session</UserId><Account>123456789012</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`, fakeCallerARN)
 		return
 	}

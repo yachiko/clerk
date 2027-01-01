@@ -3,6 +3,7 @@ package aws
 import (
 	"bytes"
 	"context"
+	"sync"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -45,4 +46,52 @@ var _ = Describe("AWS identity", func() {
 		Entry("credentials resolved by the SDK", false),
 		Entry("environment credentials passed explicitly", true),
 	)
+
+	It("looks the identity up once while creating the client by default", func() {
+		client, err := NewClient(context.Background(), ClientOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fake.stsCalls).To(Equal(1))
+		Expect(client.GetAccountID()).To(Equal("123456789012"))
+		Expect(fake.stsCalls).To(Equal(1))
+	})
+
+	It("fails to create a client by default when the lookup fails", func() {
+		fake.denySTS = true
+		_, err := NewClient(context.Background(), ClientOptions{})
+		Expect(err).To(MatchError(ContainSubstring("failed to get AWS account ID")))
+	})
+
+	It("defers the lookup to the first use and makes it once", func() {
+		client, err := NewClient(context.Background(), ClientOptions{DeferIdentity: true})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fake.stsCalls).To(BeZero())
+
+		var wg sync.WaitGroup
+		for range 10 {
+			wg.Go(func() {
+				defer GinkgoRecover()
+				Expect(client.GetAccountID()).To(Equal("123456789012"))
+				Expect(client.GetCallerARN()).To(Equal(fakeCallerARN))
+			})
+		}
+		wg.Wait()
+		Expect(fake.stsCalls).To(Equal(1))
+	})
+
+	It("returns an empty identity when a deferred lookup fails, without retrying", func() {
+		fake.denySTS = true
+		client, err := NewClient(context.Background(), ClientOptions{DeferIdentity: true})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(client.GetAccountID()).To(BeEmpty())
+		Expect(client.GetCallerARN()).To(BeEmpty())
+		Expect(fake.stsCalls).To(Equal(1))
+	})
+
+	It("does not defer the lookup when the identity is printed", func() {
+		var output bytes.Buffer
+		_, err := NewClient(context.Background(), ClientOptions{DeferIdentity: true, IdentityOutput: &output})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fake.stsCalls).To(Equal(1))
+		Expect(output.String()).To(ContainSubstring("account=123456789012"))
+	})
 })
