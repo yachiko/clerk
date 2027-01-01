@@ -797,6 +797,11 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleConfirmKeys(msg)
 	}
 
+	// Text dialogs take every key except ctrl+c, so that q can be typed.
+	if m.state.Mode == ViewModeDescribe && (m.state.LabelInputActive || m.state.TagInputActive) && msg.String() != "ctrl+c" {
+		return m.handleDescribeKeys(msg)
+	}
+
 	// Global keys
 	switch msg.String() {
 	case "ctrl+c", "q":
@@ -806,14 +811,7 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.state.Mode == ViewModeDescribe {
-			m.state.DescribeGeneration++
-			m.state.DescribeValue = ""
-			m.state.DescribeValueLoaded = false
-			m.state.DescribeValueLoading = false
-			m.state.DescribeBinary = false
-			m.state.DescribeHistory = nil
-			m.state.DescribeEntry = nil
-			m.state.Mode = m.state.PreviousMode
+			m.closeDescribe()
 			return m, nil
 		}
 		if m.refreshCancel != nil {
@@ -1080,6 +1078,30 @@ func (m *Model) visibleItemCount() int {
 	return len(m.state.FilteredItems)
 }
 
+// closeDescribe returns to the previous view and discards all describe state,
+// including any open label or tag dialog.
+func (m *Model) closeDescribe() {
+	m.state.DescribeGeneration++
+	m.state.DescribeLoading = false
+	m.state.DescribeParamName = ""
+	m.state.DescribeValue = ""
+	m.state.DescribeValueLoaded = false
+	m.state.DescribeValueLoading = false
+	m.state.DescribeBinary = false
+	m.state.DescribeHistory = nil
+	m.state.DescribeEntry = nil
+	m.state.HistoryScrollOffset = 0
+	m.state.ValueScrollOffset = 0
+	m.state.ValueHorizontalScroll = 0
+	m.state.LabelInputActive = false
+	m.state.LabelInput = ""
+	m.state.LabelError = ""
+	m.state.TagInputActive = false
+	m.state.TagInput = ""
+	m.state.TagError = ""
+	m.state.Mode = m.state.PreviousMode
+}
+
 // handleDescribeKeys handles keys in describe view
 func (m Model) handleDescribeKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Handle label input mode first
@@ -1093,19 +1115,7 @@ func (m Model) handleDescribeKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	switch msg.String() {
 	case "esc", "q":
-		m.state.DescribeGeneration++
-		m.state.DescribeLoading = false
-		m.state.DescribeParamName = ""
-		m.state.DescribeValue = ""
-		m.state.DescribeValueLoaded = false
-		m.state.DescribeValueLoading = false
-		m.state.DescribeHistory = nil
-		m.state.DescribeEntry = nil
-		m.state.Mode = m.state.PreviousMode
-		// Reset scroll offsets
-		m.state.HistoryScrollOffset = 0
-		m.state.ValueScrollOffset = 0
-		m.state.ValueHorizontalScroll = 0
+		m.closeDescribe()
 		return m, nil
 
 	case "x":
