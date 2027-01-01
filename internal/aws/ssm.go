@@ -83,6 +83,14 @@ func LoadConfig(ctx context.Context, opts ClientOptions) (aws.Config, error) {
 
 // NewClient creates a new AWS SSM client
 func NewClient(ctx context.Context, opts ClientOptions) (*Client, error) {
+	backend := opts.Backend
+	if backend == "" {
+		backend = "ssm"
+	}
+	if backend != "ssm" && backend != "secretsmanager" {
+		return nil, fmt.Errorf("unsupported backend %q (valid: ssm, secretsmanager)", backend)
+	}
+
 	cfg, err := LoadConfig(ctx, opts)
 	if err != nil {
 		return nil, err
@@ -102,13 +110,6 @@ func NewClient(ctx context.Context, opts ClientOptions) (*Client, error) {
 		return nil, fmt.Errorf("failed to get AWS account ID: %w", err)
 	}
 
-	backend := opts.Backend
-	if backend == "" {
-		backend = "ssm"
-	}
-	if backend != "ssm" && backend != "secretsmanager" {
-		return nil, fmt.Errorf("unsupported backend %q (valid: ssm, secretsmanager)", backend)
-	}
 	client := &Client{
 		ssm:              ssm.NewFromConfig(cfg),
 		sts:              stsClient,
