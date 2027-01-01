@@ -285,7 +285,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if keyMsg, ok := msg.(tea.KeyMsg); ok {
 			// Special handling for search mode
 			switch keyMsg.String() {
-			case "esc":
+			case "esc", "ctrl+c":
 				m.state.SearchActive = false
 				m.state.CurrentSuggestion = ""
 				m.state.SuggestionAlternatives = nil
