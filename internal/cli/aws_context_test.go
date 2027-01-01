@@ -111,6 +111,26 @@ var _ = Describe("AWS context resolution", func() {
 		Expect(opts.IdentityOutput).To(BeIdenticalTo(&stderr))
 	})
 
+	DescribeTable("defers the identity lookup only where it is not needed",
+		func(name string, verbose, deferred bool) {
+			globalOpts.Verbose = verbose
+			command := &cobra.Command{Use: name}
+			root.AddCommand(command)
+			opts, err := resolveAWSOptions(command, config.DefaultConfig())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(opts.DeferIdentity).To(Equal(deferred))
+		},
+		Entry("get", "get <name>", false, true),
+		Entry("get --verbose", "get <name>", true, false),
+		Entry("list", "list", false, false),
+		Entry("put", "put", false, false),
+		Entry("delete", "delete", false, false),
+		Entry("cp", "cp", false, false),
+		Entry("mv", "mv", false, false),
+		Entry("refresh", "refresh", false, false),
+		Entry("browse", "browse", false, false),
+	)
+
 	DescribeTable("leaves region and profile to the SDK when the environment sets them",
 		func(key string, regionFromSaved, profileFromSaved bool) {
 			GinkgoT().Setenv(key, "from-env")

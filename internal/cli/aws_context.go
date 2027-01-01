@@ -45,7 +45,14 @@ func resolveAWSOptions(cmd *cobra.Command, cfg *config.Config) (aws.ClientOption
 		PreferEnvCredentials: !profileFlag,
 		DescribePageSize:     cfg.DescribePageSize, DescribeMaxItems: cfg.DescribeMaxItems,
 		Backend: globalOpts.Backend, IdentityOutput: identityOutput,
+		DeferIdentity: !globalOpts.Verbose && skipsIdentity(cmd),
 	}, nil
+}
+
+// skipsIdentity reports whether cmd runs without the account ID and caller ARN.
+// Only list commands that never open the cache: its path contains the account ID.
+func skipsIdentity(cmd *cobra.Command) bool {
+	return cmd.Name() == "get" && cmd.Parent() == cmd.Root()
 }
 
 // anyEnv reports whether any of the variables has a non-empty value.

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -23,11 +25,18 @@ type Client struct {
 	backend          string
 	sts              *sts.Client
 	region           string
-	accountID        string
-	callerARN        string
 	describePageSize int32
 	describeMaxItems int32
+
+	// Set by resolveIdentity; read them only after calling it.
+	identityOnce sync.Once
+	identityErr  error
+	accountID    string
+	callerARN    string
 }
+
+// identityTimeout bounds a deferred identity lookup, which has no caller context.
+const identityTimeout = 30 * time.Second
 
 // ClientOptions contains options for creating a new client
 type ClientOptions struct {
@@ -45,6 +54,11 @@ type ClientOptions struct {
 	// IdentityOutput, when set, receives one line describing the resolved AWS
 	// identity once the client has been created.
 	IdentityOutput io.Writer
+	// DeferIdentity skips the STS call in NewClient and makes it on the first use
+	// of GetAccountID or GetCallerARN. Leave it unset for anything that touches
+	// the cache: those methods cannot report a failed deferred lookup. It has no
+	// effect when IdentityOutput is set.
+	DeferIdentity bool
 }
 
 // LoadConfig resolves the AWS SDK configuration for opts without calling AWS.
@@ -101,27 +115,21 @@ func NewClient(ctx context.Context, opts ClientOptions) (*Client, error) {
 		pageSize = 50 // Default to maximum
 	}
 
-	// Create STS client to get account ID
-	stsClient := sts.NewFromConfig(cfg)
-
-	// Get account ID
-	identity, err := stsClient.GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
-	if err != nil {
-		return nil, fmt.Errorf("failed to get AWS account ID: %w", err)
-	}
-
 	client := &Client{
 		ssm:              ssm.NewFromConfig(cfg),
-		sts:              stsClient,
+		sts:              sts.NewFromConfig(cfg),
 		region:           cfg.Region,
-		accountID:        aws.ToString(identity.Account),
-		callerARN:        aws.ToString(identity.Arn),
 		describePageSize: pageSize,
 		describeMaxItems: opts.DescribeMaxItems,
 		backend:          backend,
 	}
 	if backend == "secretsmanager" {
 		client.secretsManager = newSecretsManagerClient(cfg)
+	}
+	if !opts.DeferIdentity || opts.IdentityOutput != nil {
+		if err := client.resolveIdentity(ctx); err != nil {
+			return nil, err
+		}
 	}
 	if opts.IdentityOutput != nil {
 		credentials, err := cfg.Credentials.Retrieve(ctx)
@@ -621,13 +629,40 @@ func (c *Client) GetRegion() string {
 	return c.region
 }
 
-// GetAccountID returns the AWS account ID for this client
+// resolveIdentity looks up the caller identity with STS. Only the first call
+// contacts AWS; later calls return the same outcome, including a failure.
+func (c *Client) resolveIdentity(ctx context.Context) error {
+	c.identityOnce.Do(func() {
+		identity, err := c.sts.GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
+		if err != nil {
+			c.identityErr = fmt.Errorf("failed to get AWS account ID: %w", err)
+			return
+		}
+		c.accountID = aws.ToString(identity.Account)
+		c.callerARN = aws.ToString(identity.Arn)
+	})
+	return c.identityErr
+}
+
+// resolveDeferredIdentity ignores a failure: the identity then stays empty.
+func (c *Client) resolveDeferredIdentity() {
+	ctx, cancel := context.WithTimeout(context.Background(), identityTimeout)
+	defer cancel()
+	_ = c.resolveIdentity(ctx)
+}
+
+// GetAccountID returns the AWS account ID for this client. It is never empty
+// unless the client was created with DeferIdentity and the lookup failed.
 func (c *Client) GetAccountID() string {
+	c.resolveDeferredIdentity()
 	return c.accountID
 }
 
-// GetCallerARN returns the ARN of the identity this client authenticates as.
+// GetCallerARN returns the ARN of the identity this client authenticates as. It
+// is never empty unless the client was created with DeferIdentity and the
+// lookup failed.
 func (c *Client) GetCallerARN() string {
+	c.resolveDeferredIdentity()
 	return c.callerARN
 }
 
