@@ -123,17 +123,46 @@ func renderHelp(pairs ...string) string {
 	return strings.Join(parts, helpDescStyle.Render("  "))
 }
 
-// renderTitleBar renders a full-width title with the AWS account, region and
-// backend on the right, shortened to whatever space the title leaves.
+// callerLabel shortens a caller ARN to the role or user it names. Any other
+// identity, such as root, is shown as the last part of its ARN.
+func callerLabel(arn string) string {
+	resource := arn[strings.LastIndex(arn, ":")+1:]
+	path := strings.Split(resource, "/")
+	switch {
+	case path[0] == "assumed-role" && len(path) > 1:
+		return path[1]
+	case path[0] == "user" && len(path) > 1:
+		return "user/" + path[len(path)-1]
+	default:
+		return resource
+	}
+}
+
+// awsContext describes the AWS account, region, backend and acting role in at
+// most width columns. The role is shortened first, and left out once it would
+// no longer be recognizable.
+func (m Model) awsContext(width int) string {
+	if m.client == nil {
+		return ""
+	}
+	const separator, minRoleWidth = " | ", 8
+	fields := strings.Join([]string{m.client.GetAccountID(), m.client.GetRegion(), m.client.GetBackend()}, separator)
+	role := callerLabel(m.client.GetCallerARN())
+	roleSpace := width - lipgloss.Width(fields+separator)
+	if role == "" || roleSpace < min(lipgloss.Width(role), minRoleWidth) {
+		return truncateLine(fields, width)
+	}
+	return fields + separator + truncateLine(role, roleSpace)
+}
+
+// renderTitleBar renders a full-width title with the AWS context on the right,
+// in whatever space the title leaves.
 func (m Model) renderTitleBar(title string) string {
 	space := m.state.Width - lipgloss.Width(title) - titleStyle.GetHorizontalPadding()
 	if space <= 0 {
 		return titleStyle.Render(title)
 	}
-	awsContext := ""
-	if m.client != nil {
-		awsContext = truncateLine(fmt.Sprintf("%s | %s | %s", m.client.GetAccountID(), m.client.GetRegion(), m.client.GetBackend()), space)
-	}
+	awsContext := m.awsContext(space)
 	return titleStyle.Render(title + strings.Repeat(" ", space-lipgloss.Width(awsContext)) + awsContext)
 }
 
