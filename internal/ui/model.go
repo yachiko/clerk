@@ -217,6 +217,7 @@ type moveCompleteMsg struct {
 	source      string
 	target      string
 	destination *aws.Parameter
+	partial     bool // the destination was written but the source was not deleted
 	warning     string
 	err         error
 }
@@ -609,18 +610,25 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		)
 
 	case moveCompleteMsg:
-		if msg.err != nil {
+		if msg.err != nil && !msg.partial {
 			return m, func() tea.Msg { return errorMsg("Move failed: " + msg.err.Error()) }
 		}
 
-		// Remove from cache
-		if err := m.cache.Delete(msg.source); err != nil {
-			msg.warning = "remote move succeeded but cache delete failed: " + err.Error()
+		// Remove from cache, unless the source still exists remotely
+		if !msg.partial {
+			if err := m.cache.Delete(msg.source); err != nil {
+				msg.warning = "remote move succeeded but cache delete failed: " + err.Error()
+			}
 		}
 		if msg.destination != nil {
 			if err := m.cache.Update(cache.CacheEntry{Name: msg.destination.Name, Type: msg.destination.Type, Version: msg.destination.Version, LastModifiedDate: msg.destination.LastModifiedDate, Tags: msg.destination.Tags, TagsComplete: true, TagsFetchedAt: time.Now()}); err != nil {
 				msg.warning = "remote move succeeded but cache update failed: " + err.Error()
 			}
+		}
+
+		if msg.partial {
+			text := fmt.Sprintf("Move incomplete: %s was created, but %s was retained: %v", msg.target, msg.source, msg.err)
+			return m, tea.Batch(m.loadEntries, func() tea.Msg { return errorMsg(text) })
 		}
 
 		// Reload entries from cache
@@ -1882,12 +1890,7 @@ func (m Model) moveSecret(source, target string) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		result, err := m.client.Transfer(ctx, aws.TransferInput{Source: source, Destination: target, Move: true})
-		msg := moveCompleteMsg{source: source, target: target, destination: result.Destination, err: err}
-		if result.DestinationWritten && !result.SourceDeleted {
-			msg.warning = "destination was created; source was retained: " + err.Error()
-			msg.err = nil
-		}
-		return msg
+		return moveCompleteMsg{source: source, target: target, destination: result.Destination, partial: result.DestinationWritten && !result.SourceDeleted, err: err}
 	}
 }
 
