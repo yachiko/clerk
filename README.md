@@ -237,6 +237,9 @@ clerk put "/app/api_key" "sk_live_abc123"
 # Create from file content
 clerk put "/app/certificate" --file ./certs/cert.pem
 
+# Replace an existing secret without confirmation
+clerk put "/app/api_key" "sk_live_def456" --overwrite
+
 # Create with tags
 clerk put "/prod/db/password" "pass123" --tags "env=prod,team=backend,criticality=high"
 
@@ -252,6 +255,11 @@ Use `--file` to read a file or `--stdin` to read standard input; these modes pre
 leading/trailing whitespace and newlines exactly. Missing files fail. This replaces
 the old implicit filename detection and trimming behavior. For sensitive values,
 prefer file/stdin input to keep them out of shell history and process arguments.
+
+If the parameter already exists, `put` shows its type, version, account and region
+and asks before replacing it. Pass `--overwrite` to skip the question. Without a
+terminal, with `--stdin` or with `--output json`, `put` cannot ask and fails unless
+`--overwrite` is given.
 
 ### Retrieve Secrets
 

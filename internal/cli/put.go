@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -22,6 +24,8 @@ var (
 	putKMSKeyID string
 	putFile     string
 	putStdin    bool
+
+	putOverwrite bool
 )
 
 // InitPutCommand initializes the PUT command
@@ -33,6 +37,9 @@ func InitPutCommand() *cobra.Command {
 
 Positional values are literal. Use --file or --stdin for exact bytes.
 
+Replacing an existing parameter asks for confirmation. Pass --overwrite to skip
+the question; it is required in scripts, with --stdin and with --output json.
+
 Examples:
   # Create a secret with a string value
   clerk put "/dev/db_password" "mypassword123"
@@ -42,6 +49,9 @@ Examples:
 
   # Create a secret from standard input
   printf '%s' "$API_KEY" | clerk put "/dev/api_key" --stdin
+
+  # Replace an existing secret without confirmation
+  clerk put "/dev/db_password" "mynewpassword" --overwrite
 
   # Create with tags
   clerk put "/dev/db_password" "mypassword123" --tags "env=dev,team=backend"
@@ -60,6 +70,7 @@ Examples:
 	putCmd.Flags().StringVar(&putKMSKeyID, "kms-key-id", "", "KMS key ID for SecureString encryption")
 	putCmd.Flags().StringVar(&putFile, "file", "", "Read an exact value from this file")
 	putCmd.Flags().BoolVar(&putStdin, "stdin", false, "Read an exact value from standard input")
+	putCmd.Flags().BoolVar(&putOverwrite, "overwrite", false, "Replace an existing parameter without confirmation")
 
 	return putCmd
 }
@@ -115,6 +126,24 @@ func runPut(cmd *cobra.Command, args []string) error {
 	isUpdate := err == nil
 	if err != nil && !aws.IsParameterNotFoundError(err) {
 		return fmt.Errorf("failed to check existing parameter: %w", err)
+	}
+	interactive := !putStdin && isTerminal(os.Stdin) && isTerminal(os.Stderr)
+	switch decideExisting(isUpdate, putOverwrite, interactive, globalOpts.Output == "json") {
+	case existingRefuse:
+		return overwriteRequiredError(name)
+	case existingConfirm:
+		confirmed, err := confirmReplace(os.Stdin, os.Stderr, name, existing, client.GetAccountID(), client.GetRegion())
+		if err != nil {
+			return err
+		}
+		if !confirmed {
+			_, _ = fmt.Fprintln(os.Stderr, "Cancelled: the parameter was not changed")
+			return nil
+		}
+		// Time spent at the prompt must not count against the AWS calls.
+		ctx, cancel = context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+	case existingProceed:
 	}
 	paramType := putType
 	if paramType == "" && existing != nil {
@@ -194,6 +223,62 @@ func runPut(cmd *cobra.Command, args []string) error {
 	}
 
 	return nil
+}
+
+// existingAction is what put does about a parameter that may already exist.
+type existingAction int
+
+const (
+	existingProceed existingAction = iota
+	existingConfirm
+	existingRefuse
+)
+
+// decideExisting chooses how put treats the target. Only an existing parameter
+// needs consent, given by --overwrite or at a prompt when one can be shown.
+func decideExisting(exists, overwrite, interactive, jsonOutput bool) existingAction {
+	switch {
+	case !exists || overwrite:
+		return existingProceed
+	case interactive && !jsonOutput:
+		return existingConfirm
+	default:
+		return existingRefuse
+	}
+}
+
+func overwriteRequiredError(name string) error {
+	return fmt.Errorf("parameter already exists: %s; pass --overwrite to replace it", name)
+}
+
+// confirmReplace shows what put is about to replace and asks for consent.
+// Anything but an explicit yes declines. Input that ends without an answer is
+// an error, so that a script never mistakes it for a completed put.
+func confirmReplace(in io.Reader, out io.Writer, name string, existing *aws.Parameter, account, region string) (bool, error) {
+	_, _ = fmt.Fprintf(out, "This will replace an existing parameter:\n"+
+		"  Name:     %s\n  Type:     %s\n  Version:  %d\n  Modified: %s\n  Account:  %s\n  Region:   %s\n\nReplace it? [y/N]: ",
+		util.SanitizeTerminal(name), util.SanitizeTerminal(existing.Type), existing.Version,
+		existing.LastModifiedDate.Format(time.RFC3339), account, region)
+
+	answer, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && (!errors.Is(err, io.EOF) || answer == "") {
+		_, _ = fmt.Fprintln(out)
+		if errors.Is(err, io.EOF) {
+			return false, overwriteRequiredError(name)
+		}
+		return false, fmt.Errorf("failed to read confirmation: %w", err)
+	}
+	switch strings.ToLower(strings.TrimSpace(answer)) {
+	case "y", "yes":
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
+func isTerminal(f *os.File) bool {
+	info, err := f.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
 func validatePutArgs(cmd *cobra.Command, args []string) error {

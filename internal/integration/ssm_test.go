@@ -43,7 +43,12 @@ var _ = Describe("clerk against moto", func() {
 			_, stderr, err := run30s(home, "put", "/test/v/secret", "v1")
 			Expect(err).NotTo(HaveOccurred(), "stderr: %s", stderr)
 
-			stdout, _, err := run30s(home, "put", "/test/v/secret", "v2")
+			_, stderr, err = run30s(home, "put", "/test/v/secret", "refused")
+			Expect(err).To(HaveOccurred())
+			Expect(stderr).To(ContainSubstring("--overwrite"))
+
+			// Version 2 below also shows that the refused put wrote nothing.
+			stdout, _, err := run30s(home, "put", "/test/v/secret", "v2", "--overwrite")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(stdout).To(ContainSubstring("Updated"))
 			Expect(stdout).To(ContainSubstring("version 2"))
@@ -71,7 +76,7 @@ var _ = Describe("clerk against moto", func() {
 	Describe("get with version selector", func() {
 		BeforeEach(func() {
 			for _, v := range []string{"version-1", "version-2"} {
-				_, _, err := run30s(home, "put", "/test/versions/secret", v)
+				_, _, err := run30s(home, "put", "/test/versions/secret", v, "--overwrite")
 				Expect(err).NotTo(HaveOccurred())
 			}
 		})
