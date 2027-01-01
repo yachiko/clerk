@@ -270,9 +270,6 @@ func (m Model) renderBrowseView() string {
 
 	// Items - calculate how many we can show
 	visible := m.visibleRows()
-	if visible < 1 {
-		visible = 10
-	}
 
 	rowCount := len(m.state.FilteredItems)
 	if m.state.Mode == ViewModeTree {
@@ -539,10 +536,7 @@ func (m Model) renderDescribeView() string {
 	}
 
 	// Calculate available height for panels
-	panelHeight := m.state.Height - 8 - m.extraErrorLines()
-	if panelHeight < 10 {
-		panelHeight = 10
-	}
+	panelHeight := max(minPanelHeight, m.state.Height-8-m.extraErrorLines())
 
 	// Render left panel (version history)
 	leftPanel := m.renderVersionHistoryPanel(leftWidth, panelHeight)
@@ -610,6 +604,62 @@ func (m Model) describeUnavailable() bool {
 	return !m.state.DescribeLoading && len(m.state.DescribeHistory) == 0
 }
 
+// minPanelHeight leaves one line for the value below its heading and labels.
+const minPanelHeight = 6
+
+// wrapLines wraps rendered text to width columns.
+func wrapLines(text string, width int) []string {
+	return strings.Split(lipgloss.NewStyle().Width(width).Render(text), "\n")
+}
+
+// fitLines wraps lines to width columns and returns exactly height of them.
+func fitLines(lines []string, width, height int) []string {
+	lines = wrapLines(strings.Join(lines, "\n"), width)
+	for len(lines) < height {
+		lines = append(lines, "")
+	}
+	return lines[:height]
+}
+
+// wrapValue splits lines that are longer than width.
+func wrapValue(lines []string, width int) []string {
+	var wrapped []string
+	for _, line := range lines {
+		for len(line) > width {
+			wrapped = append(wrapped, line[:width])
+			line = line[width:]
+		}
+		wrapped = append(wrapped, line)
+	}
+	return wrapped
+}
+
+// historyEntryHeight is the number of lines a version takes in the history.
+func historyEntryHeight(h HistoryEntry, width int) int {
+	if len(h.Labels) == 0 {
+		return 1
+	}
+	return 1 + len(wrapLines("    "+renderInlineBadges(h.Labels), width))
+}
+
+// historyStart returns the first version to show, so that the selected one is
+// visible in maxLines lines.
+func (m Model) historyStart(width, maxLines int) int {
+	start := m.state.HistoryIndex
+	if start >= len(m.state.DescribeHistory) {
+		return m.state.HistoryScrollOffset
+	}
+	used := historyEntryHeight(m.state.DescribeHistory[start], width)
+	for start > m.state.HistoryScrollOffset {
+		used += historyEntryHeight(m.state.DescribeHistory[start-1], width)
+		if used > maxLines {
+			break
+		}
+		start--
+	}
+	return start
+}
+
 // renderVersionHistoryPanel renders the version history panel
 func (m Model) renderVersionHistoryPanel(width, height int) string {
 	var lines []string
@@ -625,23 +675,16 @@ func (m Model) renderVersionHistoryPanel(width, height int) string {
 		lines = append(lines, dimStyle.Render("Loading..."))
 	} else {
 		// Calculate how many lines fit in the panel
-		maxLines := height - 4
-		if maxLines < 1 {
-			maxLines = 1
-		}
-
-		start := m.state.HistoryScrollOffset
+		maxLines := max(1, height-4)
+		start := m.historyStart(width, maxLines)
 
 		// Render versions, stopping when we run out of panel space.
-		// Versions with labels take 2 lines; those without take 1.
+		// The first one is always shown, even if its labels do not fit.
 		linesUsed := 0
 		for i := start; i < len(m.state.DescribeHistory); i++ {
 			h := m.state.DescribeHistory[i]
-			needed := 1
-			if len(h.Labels) > 0 {
-				needed = 2
-			}
-			if linesUsed+needed > maxLines {
+			needed := historyEntryHeight(h, width)
+			if linesUsed > 0 && linesUsed+needed > maxLines {
 				break
 			}
 
@@ -653,19 +696,14 @@ func (m Model) renderVersionHistoryPanel(width, height int) string {
 				dStr := histDateStyle.Render(" - " + h.Modified)
 				lines = append(lines, "  "+vStr+dStr)
 			}
-			linesUsed++
-
 			if len(h.Labels) > 0 {
 				lines = append(lines, "    "+renderInlineBadges(h.Labels))
-				linesUsed++
 			}
+			linesUsed += needed
 		}
 	}
 
-	// Pad to fill panel height
-	for len(lines) < height-2 {
-		lines = append(lines, "")
-	}
+	lines = fitLines(lines, width, height-2)
 
 	// Add scroll indicator at bottom if needed
 	if len(m.state.DescribeHistory) > 0 {
@@ -701,12 +739,16 @@ func (m Model) renderValuePanel(width, height int) string {
 	if len(m.state.DescribeHistory) > 0 && m.state.HistoryIndex < len(m.state.DescribeHistory) {
 		currentLabels := m.state.DescribeHistory[m.state.HistoryIndex].Labels
 		if len(currentLabels) > 0 {
-			labelLine := renderFullLabels(currentLabels)
-			lines = append(lines, labelLine)
+			labels := wrapLines(renderFullLabels(currentLabels), width)
+			lines = append(lines, labels[:min(len(labels), max(1, (height-4)/2))]...)
 		}
 	}
 
 	lines = append(lines, "")
+
+	// One line is kept free even if there are no labels.
+	availableLines := max(1, height-2-max(3, len(lines)))
+	totalLines := len(strings.Split(m.state.DescribeValue, "\n"))
 
 	if !m.state.DescribeValueLoaded {
 		offline := m.state.OfflineMode && m.describeUnavailable()
@@ -732,13 +774,12 @@ func (m Model) renderValuePanel(width, height int) string {
 			value = util.SanitizeTerminal(value)
 		}
 
-		// Split value into lines
+		contentWidth := max(1, width-4)
 		valueLines := strings.Split(value, "\n")
-
-		// Calculate available lines for content
-		availableLines := height - 5
-		if availableLines < 1 {
-			availableLines = 1
+		if m.state.ValueLineWrap {
+			// Scroll by wrapped lines, so that all of a long line can be reached
+			valueLines = wrapValue(valueLines, contentWidth)
+			totalLines = len(valueLines)
 		}
 
 		start := m.state.ValueScrollOffset
@@ -754,78 +795,46 @@ func (m Model) renderValuePanel(width, height int) string {
 			end = len(valueLines)
 		}
 
-		// Render visible lines with wrapping or horizontal scrolling
-		contentWidth := width - 4
-		if contentWidth < 1 {
-			contentWidth = 1
-		}
+		// Render visible lines, with horizontal scrolling unless they are wrapped
 		for i := start; i < end; i++ {
 			line := valueLines[i]
 
-			if m.state.ValueLineWrap {
-				// Wrap mode: split long lines to fit width
-				if len(line) <= contentWidth {
+			// Scroll mode: apply horizontal offset
+			if len(line) > contentWidth {
+				hscroll := m.state.ValueHorizontalScroll
+				if hscroll < len(line) {
+					endPos := hscroll + contentWidth
+					if endPos > len(line) {
+						endPos = len(line)
+					}
+					visiblePart := line[hscroll:endPos]
 					if m.state.DescribeMasked {
-						lines = append(lines, maskedStyle.Render(line))
+						lines = append(lines, maskedStyle.Render(visiblePart))
 					} else {
-						lines = append(lines, valueStyle.Render(line))
+						lines = append(lines, valueStyle.Render(visiblePart))
 					}
 				} else {
-					for pos := 0; pos < len(line); pos += contentWidth {
-						endPos := pos + contentWidth
-						if endPos > len(line) {
-							endPos = len(line)
-						}
-						chunk := line[pos:endPos]
-						if m.state.DescribeMasked {
-							lines = append(lines, maskedStyle.Render(chunk))
-						} else {
-							lines = append(lines, valueStyle.Render(chunk))
-						}
-					}
+					lines = append(lines, "")
 				}
 			} else {
-				// Scroll mode: apply horizontal offset
-				if len(line) > contentWidth {
-					hscroll := m.state.ValueHorizontalScroll
-					if hscroll < len(line) {
-						endPos := hscroll + contentWidth
-						if endPos > len(line) {
-							endPos = len(line)
-						}
-						visiblePart := line[hscroll:endPos]
-						if m.state.DescribeMasked {
-							lines = append(lines, maskedStyle.Render(visiblePart))
-						} else {
-							lines = append(lines, valueStyle.Render(visiblePart))
-						}
-					} else {
-						lines = append(lines, "")
-					}
+				if m.state.DescribeMasked {
+					lines = append(lines, maskedStyle.Render(line))
 				} else {
-					if m.state.DescribeMasked {
-						lines = append(lines, maskedStyle.Render(line))
-					} else {
-						lines = append(lines, valueStyle.Render(line))
-					}
+					lines = append(lines, valueStyle.Render(line))
 				}
 			}
 		}
 	}
 
-	// Pad to fill panel height
-	for len(lines) < height-2 {
-		lines = append(lines, "")
-	}
+	lines = fitLines(lines, width, height-2)
 
 	// Add scroll indicator at bottom if needed
 	if m.state.DescribeValue != "" {
-		valueLines := strings.Split(m.state.DescribeValue, "\n")
-		if len(valueLines) > 1 {
+		if totalLines > 1 {
 			scrollInfo := fmt.Sprintf("lines %d-%d/%d",
 				m.state.ValueScrollOffset+1,
-				min(m.state.ValueScrollOffset+height-5, len(valueLines)),
-				len(valueLines))
+				min(m.state.ValueScrollOffset+availableLines, totalLines),
+				totalLines)
 
 			// Add horizontal scroll indicator if applicable
 			if !m.state.ValueLineWrap && m.state.ValueHorizontalScroll > 0 {
@@ -953,7 +962,35 @@ func (m Model) renderConfirmDialog() string {
 	b.WriteString("\n\n")
 	b.WriteString(dimStyle.Render("Press Esc to cancel"))
 
-	return dialogStyle.Render(b.String())
+	return renderDialog(m.state.Height, 0, func(int) string { return b.String() })
+}
+
+// renderDialog renders a dialog that fits into height lines if possible. It
+// first shows fewer suggestions, then leaves out empty lines. The content
+// function gets the number of suggestions to show.
+func renderDialog(height, suggestions int, content func(visible int) string) string {
+	for visible := suggestions; visible >= min(suggestions, 3); visible-- {
+		dialog := dialogStyle.Render(content(visible))
+		if height <= 0 || lipgloss.Height(dialog) <= height {
+			return dialog
+		}
+	}
+	compact := dialogStyle.Padding(0, 2)
+	for visible := suggestions; ; visible-- {
+		lines := strings.Split(content(visible), "\n")
+		lines = slices.DeleteFunc(lines, func(line string) bool { return line == "" })
+		dialog := compact.Render(strings.Join(lines, "\n"))
+		if lipgloss.Height(dialog) <= height || visible <= 1 {
+			return dialog
+		}
+	}
+}
+
+// suggestionWindow returns the range of suggestions to show when only some of
+// them are visible. It includes the selected one.
+func suggestionWindow(selected, total, visible int) (start, end int) {
+	start = max(0, min(selected-visible/2, total-visible))
+	return start, start + visible
 }
 
 // truncateString truncates a string to max length with ellipsis
@@ -1074,6 +1111,10 @@ func renderFullLabels(labels []string) string {
 
 // renderLabelInput renders the label input dialog
 func renderLabelInput(m Model) string {
+	return renderDialog(m.state.Height, len(m.state.LabelSuggestions), m.labelInputContent)
+}
+
+func (m Model) labelInputContent(visible int) string {
 	var b strings.Builder
 
 	// Title based on action
@@ -1107,7 +1148,9 @@ func renderLabelInput(m Model) string {
 	// Suggestions
 	if len(m.state.LabelSuggestions) > 0 {
 		b.WriteString(dimStyle.Render("Suggestions (Tab to cycle):\n"))
-		for i, suggestion := range m.state.LabelSuggestions {
+		start, end := suggestionWindow(m.state.LabelSuggestionIndex, len(m.state.LabelSuggestions), visible)
+		for i := start; i < end; i++ {
+			suggestion := m.state.LabelSuggestions[i]
 			if i == m.state.LabelSuggestionIndex {
 				b.WriteString(selectedStyle.Render("▸ " + suggestion))
 			} else {
@@ -1127,11 +1170,15 @@ func renderLabelInput(m Model) string {
 	// Help text
 	b.WriteString(renderHelp("Enter", "submit", "Tab", "next", "Esc", "cancel"))
 
-	return dialogStyle.Render(b.String())
+	return b.String()
 }
 
 // renderTagInput renders the tag input dialog
 func renderTagInput(m Model) string {
+	return renderDialog(m.state.Height, len(m.state.TagSuggestions), m.tagInputContent)
+}
+
+func (m Model) tagInputContent(visible int) string {
 	var b strings.Builder
 
 	var title string
@@ -1164,7 +1211,9 @@ func renderTagInput(m Model) string {
 	// Suggestions (for remove: existing tag keys)
 	if len(m.state.TagSuggestions) > 0 {
 		b.WriteString(dimStyle.Render("Existing tags (Tab to cycle):\n"))
-		for i, suggestion := range m.state.TagSuggestions {
+		start, end := suggestionWindow(m.state.TagSuggestionIndex, len(m.state.TagSuggestions), visible)
+		for i := start; i < end; i++ {
+			suggestion := m.state.TagSuggestions[i]
 			display := suggestion
 			if m.state.TagAction == "remove" {
 				if val, ok := m.state.DescribeEntry.Tags[suggestion]; ok {
@@ -1190,7 +1239,7 @@ func renderTagInput(m Model) string {
 	// Help text
 	b.WriteString(renderHelp("Enter", "submit", "Tab", "next", "Esc", "cancel"))
 
-	return dialogStyle.Render(b.String())
+	return b.String()
 }
 
 // renderDescribeHelp returns the help line for the describe view

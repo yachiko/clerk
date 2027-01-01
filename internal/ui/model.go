@@ -15,6 +15,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/yachiko/clerk/internal/aws"
 	"github.com/yachiko/clerk/internal/cache"
 	"github.com/yachiko/clerk/internal/config"
@@ -512,9 +513,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		})
 
 	case errorMsg:
-		m.state.ErrorMessage = string(msg)
+		m.state.ErrorMessage = strings.Join(strings.Fields(string(msg)), " ") // on one line
 		m.state.StatusMessage = ""
-		m.state.ErrorHeld = m.isLongError(string(msg))
+		m.state.ErrorHeld = m.isLongError(m.state.ErrorMessage)
 		m.adjustScroll() // the error may have taken lines from the list
 		if m.state.ErrorHeld {
 			return m, nil
@@ -1671,10 +1672,7 @@ func (m *Model) adjustScroll() {
 func (m *Model) visibleRows() int {
 	// Subtract: title(1) + search(1) + header(1) + separator(1) + footer(1) + status(1) + help(1) = 7 lines
 	rows := m.state.Height - 7 - m.extraErrorLines()
-	if rows < 5 {
-		rows = 5
-	}
-	return rows
+	return max(1, rows)
 }
 
 // buildTree builds tree structure from entries
@@ -2399,5 +2397,9 @@ func (m Model) View() string {
 		view = centerDialog(dialog, m.state.Width, m.state.Height)
 	}
 
+	// The terminal would cut off the top of a view that is too tall.
+	if needed := lipgloss.Height(view); m.state.Height > 0 && needed > m.state.Height {
+		return truncateLine(fmt.Sprintf("Terminal too small: clerk needs %d lines here", needed), m.state.Width)
+	}
 	return view
 }
