@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/spf13/cobra"
 	"github.com/yachiko/clerk/internal/aws"
@@ -9,17 +10,23 @@ import (
 )
 
 // resolveAWSOptions applies the single precedence order used by every data
-// command: command-line flag, explicitly saved Clerk setting, then the SDK's
-// environment/shared-config resolution. Credentials are the exception: static
-// credentials in the environment (e.g. from an assume-role wrapper) beat those
-// of a saved profile, which still supplies the region and other shared settings.
-// An explicit --profile supplies everything, including credentials.
+// command to region and profile: command-line flag, environment, value saved in
+// Clerk's config, then the SDK's shared-config defaults. Values found in the
+// environment are left for the SDK to read. Static credentials in the
+// environment (e.g. from an assume-role wrapper) beat those of any profile
+// except an explicit --profile; the profile still supplies the region and other
+// shared settings.
 func resolveAWSOptions(cmd *cobra.Command, cfg *config.Config) (aws.ClientOptions, error) {
 	if cfg == nil {
 		return aws.ClientOptions{}, fmt.Errorf("configuration is required")
 	}
-	region := cfg.Region
-	profile := cfg.Profile
+	var region, profile string
+	if !anyEnv("AWS_REGION", "AWS_DEFAULT_REGION") {
+		region = cfg.Region
+	}
+	if !anyEnv("AWS_PROFILE", "AWS_DEFAULT_PROFILE") {
+		profile = cfg.Profile
+	}
 	profileSet := profile != ""
 	profileFlag := cmd.Root().PersistentFlags().Changed("profile")
 	if cmd.Root().PersistentFlags().Changed("region") {
@@ -34,6 +41,16 @@ func resolveAWSOptions(cmd *cobra.Command, cfg *config.Config) (aws.ClientOption
 		DescribePageSize:     cfg.DescribePageSize, DescribeMaxItems: cfg.DescribeMaxItems,
 		Backend: globalOpts.Backend,
 	}, nil
+}
+
+// anyEnv reports whether any of the variables has a non-empty value.
+func anyEnv(keys ...string) bool {
+	for _, key := range keys {
+		if os.Getenv(key) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func requireWritableBackend() error {

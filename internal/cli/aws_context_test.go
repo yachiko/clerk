@@ -97,6 +97,20 @@ var _ = Describe("AWS context resolution", func() {
 		Expect(opts.PreferEnvCredentials).To(BeFalse())
 	})
 
+	DescribeTable("leaves region and profile to the SDK when the environment sets them",
+		func(key string, regionFromSaved, profileFromSaved bool) {
+			GinkgoT().Setenv(key, "from-env")
+			opts, err := resolveAWSOptions(cmd, &config.Config{Region: "us-west-2", Profile: "work"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(opts.Region == "us-west-2").To(Equal(regionFromSaved))
+			Expect(opts.ProfileSet).To(Equal(profileFromSaved))
+		},
+		Entry("AWS_REGION", "AWS_REGION", false, true),
+		Entry("AWS_DEFAULT_REGION", "AWS_DEFAULT_REGION", false, true),
+		Entry("AWS_PROFILE", "AWS_PROFILE", true, false),
+		Entry("AWS_DEFAULT_PROFILE", "AWS_DEFAULT_PROFILE", true, false),
+	)
+
 	Describe("loaded SDK configuration", func() {
 		const (
 			defaultRegion = "[default]\nregion = us-east-1\n"
@@ -181,6 +195,49 @@ var _ = Describe("AWS context resolution", func() {
 				sharedConfig: defaultRegion + workRegion,
 				env:          []map[string]string{envCredentials, {"AWS_PROFILE": "work"}},
 				key:          "ENVKEY", token: "envtoken", region: "eu-central-1",
+			}),
+			Entry("--region over AWS_REGION and the saved region", contextCase{
+				sharedConfig: workRegion,
+				saved:        config.Config{Region: "us-west-2", Profile: "work"},
+				flags:        map[string]string{"region": "eu-west-1"},
+				env:          []map[string]string{{"AWS_REGION": "sa-east-1"}},
+				key:          "WORKKEY", region: "eu-west-1",
+			}),
+			Entry("AWS_REGION over the saved region", contextCase{
+				sharedConfig: workRegion,
+				saved:        config.Config{Region: "us-west-2", Profile: "work"},
+				env:          []map[string]string{{"AWS_REGION": "sa-east-1"}},
+				key:          "WORKKEY", region: "sa-east-1",
+			}),
+			Entry("AWS_DEFAULT_REGION over the saved region", contextCase{
+				sharedConfig: workRegion,
+				saved:        config.Config{Region: "us-west-2", Profile: "work"},
+				env:          []map[string]string{{"AWS_DEFAULT_REGION": "sa-east-1"}},
+				key:          "WORKKEY", region: "sa-east-1",
+			}),
+			Entry("the saved region over the profile's region", contextCase{
+				sharedConfig: workRegion,
+				saved:        config.Config{Region: "us-west-2", Profile: "work"},
+				key:          "WORKKEY", region: "us-west-2",
+			}),
+			Entry("--profile over AWS_PROFILE and the saved profile", contextCase{
+				sharedConfig: defaultRegion + workRegion + otherRegion,
+				saved:        config.Config{Profile: "work"},
+				flags:        map[string]string{"profile": "other"},
+				env:          []map[string]string{{"AWS_PROFILE": "work"}},
+				key:          "OTHERKEY", region: "ap-south-1",
+			}),
+			Entry("AWS_PROFILE over the saved profile", contextCase{
+				sharedConfig: workRegion + otherRegion,
+				saved:        config.Config{Profile: "work"},
+				env:          []map[string]string{{"AWS_PROFILE": "other"}},
+				key:          "OTHERKEY", region: "ap-south-1",
+			}),
+			Entry("environment credentials with AWS_PROFILE over the saved profile", contextCase{
+				sharedConfig: workRegion + otherRegion,
+				saved:        config.Config{Profile: "work"},
+				env:          []map[string]string{envCredentials, {"AWS_PROFILE": "other"}},
+				key:          "ENVKEY", token: "envtoken", region: "ap-south-1",
 			}),
 		)
 	})
