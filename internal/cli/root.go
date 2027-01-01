@@ -37,7 +37,7 @@ func NewRootCommand(version, commit, buildTime string) *cobra.Command {
 	rootCmd.PersistentFlags().StringVar(&globalOpts.Region, "region", "", "AWS region (defaults to AWS_REGION, then the config file region)")
 	rootCmd.PersistentFlags().StringVar(&globalOpts.Profile, "profile", "", "AWS profile to use (defaults to AWS_PROFILE, then the config file profile)")
 	rootCmd.PersistentFlags().StringVar(&globalOpts.Output, "output", "plain", "Output format (plain or json)")
-	rootCmd.PersistentFlags().BoolVar(&globalOpts.Verbose, "verbose", false, "Enable verbose output")
+	rootCmd.PersistentFlags().BoolVar(&globalOpts.Verbose, "verbose", false, "Print the resolved AWS identity to stderr")
 	rootCmd.PersistentFlags().StringVar(&globalOpts.Backend, "backend", "ssm", "Secret backend (ssm or secretsmanager)")
 
 	// Initialize config commands

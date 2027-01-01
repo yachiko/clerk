@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -35,11 +36,15 @@ func resolveAWSOptions(cmd *cobra.Command, cfg *config.Config) (aws.ClientOption
 	if profileFlag {
 		profile, profileSet = globalOpts.Profile, true
 	}
+	var identityOutput io.Writer
+	if globalOpts.Verbose {
+		identityOutput = cmd.ErrOrStderr()
+	}
 	return aws.ClientOptions{
 		Region: region, Profile: profile, ProfileSet: profileSet,
 		PreferEnvCredentials: !profileFlag,
 		DescribePageSize:     cfg.DescribePageSize, DescribeMaxItems: cfg.DescribeMaxItems,
-		Backend: globalOpts.Backend,
+		Backend: globalOpts.Backend, IdentityOutput: identityOutput,
 	}, nil
 }
 

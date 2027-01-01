@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -95,6 +96,19 @@ var _ = Describe("AWS context resolution", func() {
 		Expect(opts.Profile).To(Equal("production"))
 		Expect(opts.ProfileSet).To(BeTrue())
 		Expect(opts.PreferEnvCredentials).To(BeFalse())
+	})
+
+	It("sends the AWS identity to stderr only with --verbose", func() {
+		var stderr bytes.Buffer
+		root.SetErr(&stderr)
+		opts, err := resolveAWSOptions(cmd, config.DefaultConfig())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(opts.IdentityOutput).To(BeNil())
+
+		globalOpts.Verbose = true
+		opts, err = resolveAWSOptions(cmd, config.DefaultConfig())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(opts.IdentityOutput).To(BeIdenticalTo(&stderr))
 	})
 
 	DescribeTable("leaves region and profile to the SDK when the environment sets them",

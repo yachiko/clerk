@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -23,6 +24,7 @@ type Client struct {
 	sts              *sts.Client
 	region           string
 	accountID        string
+	callerARN        string
 	describePageSize int32
 	describeMaxItems int32
 }
@@ -40,6 +42,9 @@ type ClientOptions struct {
 	DescribePageSize     int32
 	DescribeMaxItems     int32
 	Backend              string
+	// IdentityOutput, when set, receives one line describing the resolved AWS
+	// identity once the client has been created.
+	IdentityOutput io.Writer
 }
 
 // LoadConfig resolves the AWS SDK configuration for opts without calling AWS.
@@ -109,12 +114,22 @@ func NewClient(ctx context.Context, opts ClientOptions) (*Client, error) {
 		sts:              stsClient,
 		region:           cfg.Region,
 		accountID:        aws.ToString(identity.Account),
+		callerARN:        aws.ToString(identity.Arn),
 		describePageSize: pageSize,
 		describeMaxItems: opts.DescribeMaxItems,
 		backend:          backend,
 	}
 	if backend == "secretsmanager" {
 		client.secretsManager = newSecretsManagerClient(cfg)
+	}
+	if opts.IdentityOutput != nil {
+		credentials, err := cfg.Credentials.Retrieve(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read AWS credential source: %w", err)
+		}
+		// Only the source may be printed; the other fields are secrets.
+		_, _ = fmt.Fprintf(opts.IdentityOutput, "AWS identity: account=%s arn=%s region=%s backend=%s credentials=%s\n",
+			client.accountID, client.callerARN, client.region, client.backend, credentials.Source)
 	}
 	return client, nil
 }
@@ -593,6 +608,11 @@ func (c *Client) GetRegion() string {
 // GetAccountID returns the AWS account ID for this client
 func (c *Client) GetAccountID() string {
 	return c.accountID
+}
+
+// GetCallerARN returns the ARN of the identity this client authenticates as.
+func (c *Client) GetCallerARN() string {
+	return c.callerARN
 }
 
 // GetBackend returns the selected secret backend.
