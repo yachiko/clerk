@@ -553,7 +553,9 @@ func (m Model) renderVersionHistoryPanel(width, height int) string {
 	lines = append(lines, header)
 	lines = append(lines, "")
 
-	if len(m.state.DescribeHistory) == 0 {
+	if len(m.state.DescribeHistory) == 0 && !m.state.DescribeLoading {
+		lines = append(lines, dimStyle.Render("Not available"))
+	} else if len(m.state.DescribeHistory) == 0 {
 		lines = append(lines, dimStyle.Render("Loading..."))
 	} else {
 		// Calculate how many lines fit in the panel
@@ -650,7 +652,7 @@ func (m Model) renderValuePanel(width, height int) string {
 			lines = append(lines, warningStyle.Render("Value unavailable in offline mode"))
 		} else if m.state.DescribeLoading || m.state.DescribeValueLoading {
 			lines = append(lines, dimStyle.Render("Loading..."))
-		} else if m.state.DescribeMasked {
+		} else if m.state.DescribeMasked && len(m.state.DescribeHistory) > 0 {
 			lines = append(lines, maskedStyle.Render("********"))
 		} else {
 			lines = append(lines, dimStyle.Render("Value not loaded"))

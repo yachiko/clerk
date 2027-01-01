@@ -182,6 +182,12 @@ type describeLoadedMsg struct {
 	history    []HistoryEntry
 }
 
+type describeLoadFailedMsg struct {
+	name       string
+	generation uint64
+	text       string
+}
+
 type versionValuesLoadedMsg struct {
 	name       string
 	generation uint64
@@ -503,6 +509,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateSelectedVersion()
 		}
 		return m, nil
+
+	case describeLoadFailedMsg:
+		if msg.generation != m.state.DescribeGeneration || msg.name != m.state.DescribeParamName || m.state.Mode != ViewModeDescribe {
+			return m, nil
+		}
+		m.state.DescribeLoading = false
+		return m, func() tea.Msg { return errorMsg(msg.text) }
 
 	case versionValuesLoadedMsg:
 		if msg.generation != m.state.DescribeGeneration || msg.name != m.state.DescribeParamName || m.state.Mode != ViewModeDescribe {
@@ -1647,13 +1660,16 @@ func (m *Model) buildTree() {
 
 // loadDescribe loads describe data for a parameter
 func (m Model) loadDescribe(name string, generation uint64) tea.Cmd {
+	failed := func(text string) tea.Msg {
+		return describeLoadFailedMsg{name: name, generation: generation, text: text}
+	}
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 
 		// Validate parameter name
 		if name == "" {
-			return errorMsg("Invalid parameter name")
+			return failed("Invalid parameter name")
 		}
 
 		// Values are explicitly requested only for the current version. History
@@ -1667,9 +1683,9 @@ func (m Model) loadDescribe(name string, generation uint64) tea.Cmd {
 			if strings.Contains(errMsg, "auth") || strings.Contains(errMsg, "credential") ||
 				strings.Contains(errMsg, "unauthorized") || strings.Contains(errMsg, "connection") ||
 				strings.Contains(errMsg, "network") {
-				return errorMsg("Unable to retrieve secret value. Check your AWS credentials and network connection.")
+				return failed("Unable to retrieve secret value. Check your AWS credentials and network connection.")
 			}
-			return errorMsg("Failed to load parameter: " + err.Error())
+			return failed("Failed to load parameter: " + err.Error())
 		}
 
 		loaded := decrypt || param.Type == "String" || param.Type == "StringList"
@@ -1745,10 +1761,11 @@ func (m Model) getVersionPlaintext(ctx context.Context, name string, version int
 }
 
 // fetchSelectedForCopy decrypts the selected version so it can be copied
-// without revealing it in the view.
+// without revealing it in the view. Without history, because the describe load
+// failed, it copies the current version.
 func (m Model) fetchSelectedForCopy() tea.Cmd {
 	if m.state.HistoryIndex < 0 || m.state.HistoryIndex >= len(m.state.DescribeHistory) {
-		return nil
+		return m.copySecret(m.state.DescribeParamName)
 	}
 	name, version := m.state.DescribeParamName, m.state.DescribeHistory[m.state.HistoryIndex].Version
 	return func() tea.Msg {
