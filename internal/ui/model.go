@@ -1097,9 +1097,18 @@ func (m Model) hasTypeFilter() bool {
 	return m.client == nil || m.client.GetBackend() != "secretsmanager"
 }
 
+// browseMode returns the view that SelectedIndex and ScrollOffset refer to: the
+// current one, or the one that the describe view returns to.
+func (m *Model) browseMode() ViewMode {
+	if m.state.Mode == ViewModeDescribe {
+		return m.state.PreviousMode
+	}
+	return m.state.Mode
+}
+
 // getSelectedEntry returns the selected entry based on current view mode
 func (m *Model) getSelectedEntry() *cache.CacheEntry {
-	if m.state.Mode == ViewModeTree {
+	if m.browseMode() == ViewModeTree {
 		// In tree view, get from TreeNodes
 		if m.state.SelectedIndex >= 0 && m.state.SelectedIndex < len(m.state.TreeNodes) {
 			node := m.state.TreeNodes[m.state.SelectedIndex]
@@ -1120,7 +1129,7 @@ func (m *Model) getSelectedEntry() *cache.CacheEntry {
 }
 
 func (m *Model) visibleItemCount() int {
-	if m.state.Mode == ViewModeTree {
+	if m.browseMode() == ViewModeTree {
 		return len(m.state.TreeNodes)
 	}
 	return len(m.state.FilteredItems)
@@ -1512,7 +1521,7 @@ func (m *Model) filterEntries() {
 		m.buildTree()
 	}
 	if selectedName != "" {
-		if m.state.Mode == ViewModeTree {
+		if m.browseMode() == ViewModeTree {
 			for i, n := range m.state.TreeNodes {
 				if !n.IsDir && n.Path == selectedName {
 					m.state.SelectedIndex = i
@@ -1529,13 +1538,7 @@ func (m *Model) filterEntries() {
 		}
 	}
 
-	// Reset selection if out of bounds
-	if m.state.SelectedIndex >= len(m.state.FilteredItems) {
-		m.state.SelectedIndex = len(m.state.FilteredItems) - 1
-	}
-	if m.state.SelectedIndex < 0 {
-		m.state.SelectedIndex = 0
-	}
+	// Also resets a selection that is out of bounds
 	m.adjustScroll()
 }
 
@@ -1620,10 +1623,7 @@ func matchSearch(query, name string) bool {
 
 // adjustScroll adjusts scroll offset to keep selection visible
 func (m *Model) adjustScroll() {
-	count := len(m.state.FilteredItems)
-	if m.state.Mode == ViewModeTree {
-		count = len(m.state.TreeNodes)
-	}
+	count := m.visibleItemCount()
 	if count == 0 {
 		m.state.SelectedIndex, m.state.ScrollOffset = 0, 0
 		return
