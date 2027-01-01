@@ -9,12 +9,21 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
+)
+
+const (
+	tempFilePrefix = "clerk-"
+	// leftoverAge is how old an edit buffer must be before it counts as
+	// abandoned. It is generous so a session in another terminal keeps its file.
+	leftoverAge = 24 * time.Hour
 )
 
 // EditorConfig configures the editor
 type EditorConfig struct {
 	PreferredEditor string
-	TempDir         string
+	// TempDir overrides the private per-user directory for edit buffers.
+	TempDir string
 }
 
 // Editor handles external editor operations
@@ -82,14 +91,18 @@ func (e *Editor) Edit(content string, extension string) (string, error) {
 func (e *Editor) createSecureTempFile(content string, extension string) (string, error) {
 	tempDir := e.config.TempDir
 	if tempDir == "" {
-		tempDir = os.TempDir()
+		var err error
+		if tempDir, err = privateTempDir(); err != nil {
+			return "", err
+		}
+		e.removeLeftovers(tempDir)
 	}
 
 	randBytes := make([]byte, 16)
 	if _, err := rand.Read(randBytes); err != nil {
 		return "", err
 	}
-	filename := fmt.Sprintf("clerk-%s%s", hex.EncodeToString(randBytes), extension)
+	filename := fmt.Sprintf("%s%s%s", tempFilePrefix, hex.EncodeToString(randBytes), extension)
 	tempPath := filepath.Join(tempDir, filename)
 
 	f, err := os.OpenFile(tempPath, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
@@ -104,6 +117,75 @@ func (e *Editor) createSecureTempFile(content string, extension string) (string,
 	}
 
 	return tempPath, nil
+}
+
+// privateTempDir returns a directory only the current user can access. It
+// prefers the runtime directory, which is usually memory-backed and cleared at
+// logout, and falls back to one under ~/.clerk.
+func privateTempDir() (string, error) {
+	if runtimeDir := os.Getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(runtimeDir) {
+		if info, err := os.Stat(runtimeDir); err == nil && info.IsDir() {
+			dir := filepath.Join(runtimeDir, "clerk")
+			// The variable can point at another user's directory, for example
+			// after su, so an unusable one is not fatal.
+			if ensurePrivateDir(dir) == nil {
+				return dir, nil
+			}
+		}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("failed to get home directory: %w", err)
+	}
+	dir := filepath.Join(home, ".clerk", "tmp")
+	if err := ensurePrivateDir(dir); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// ensurePrivateDir creates dir if needed and makes sure that it is a real
+// directory without group or other permissions.
+func ensurePrivateDir(dir string) error {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	// Windows reports synthetic permission bits; access there follows the ACL
+	// inherited from the user's profile.
+	if runtime.GOOS == "windows" || info.Mode().Perm()&0077 == 0 {
+		return nil
+	}
+	// Chmod fails when the directory belongs to someone else.
+	if err := os.Chmod(dir, 0700); err != nil {
+		return fmt.Errorf("failed to restrict access to %s: %w", dir, err)
+	}
+	return nil
+}
+
+// removeLeftovers deletes edit buffers abandoned by sessions that were killed.
+// It is best-effort: a failure must not prevent editing.
+func (e *Editor) removeLeftovers(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), tempFilePrefix) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() || time.Since(info.ModTime()) < leftoverAge {
+			continue
+		}
+		_ = e.secureDelete(filepath.Join(dir, entry.Name()))
+	}
 }
 
 // secureDelete overwrites and removes a file. The zero-overwrite is
