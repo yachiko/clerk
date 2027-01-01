@@ -454,26 +454,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		// Load entries from cache
-		entries := m.cache.GetAll()
-
-		if len(entries) == 0 {
-			// Refresh failed - user is offline
-			m.state.OfflineMode = true
-			m.state.StatusMessage = ""
+		// Load entries from cache. An empty result is a valid answer from AWS,
+		// not a sign of being offline.
+		m.state.OfflineMode = false
+		m.state.Entries = m.cache.GetAll()
+		m.state.CacheAge = m.cache.GetAge()
+		m.filterEntries()
+		if count := len(m.state.Entries); count == 0 {
+			m.state.StatusMessage = "Cache refreshed - no parameters in this account and region"
 		} else {
-			m.state.OfflineMode = false
-			m.state.Entries = entries
-			m.state.CacheAge = m.cache.GetAge()
-			m.filterEntries()
-			// Show count of loaded parameters
-			count := len(entries)
 			m.state.StatusMessage = fmt.Sprintf("Cache refreshed - %d parameters loaded", count)
-			return m, tea.Tick(3*time.Second, func(t time.Time) tea.Msg {
-				return clearStatusMsg{}
-			})
 		}
-		return m, nil
+		return m, tea.Tick(3*time.Second, func(t time.Time) tea.Msg {
+			return clearStatusMsg{}
+		})
 
 	case statusMsg:
 		m.state.StatusMessage = string(msg)
