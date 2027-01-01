@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/yachiko/clerk/internal/cache"
 )
 
@@ -122,6 +124,108 @@ func TestRefreshWithIncompleteTagsShowsInventory(t *testing.T) {
 		if !strings.Contains(m.state.StatusMessage, want) {
 			t.Errorf("status %q does not mention %q", m.state.StatusMessage, want)
 		}
+	}
+}
+
+// startFirstLoad runs a first load of 60 parameters, half of them a String,
+// until the first tags have arrived. The returned function runs it to its end.
+func startFirstLoad(t *testing.T) (Model, func(Model) Model) {
+	t.Helper()
+	var lists atomic.Int32
+	m := newFakeAWSModel(t, "ssm", func(target string, _ []byte) (int, string) {
+		if target == "AmazonSSM.DescribeParameters" {
+			lists.Add(1)
+			var parameters []string
+			for i := range 60 {
+				kind := []string{"String", "SecureString"}[i%2]
+				parameters = append(parameters, fmt.Sprintf(`{"Name":"/p/%02d","Type":"%s","Version":%d}`, i, kind, 1+i%7))
+			}
+			return 200, `{"Parameters":[` + strings.Join(parameters, ",") + `]}`
+		}
+		return 200, `{"TagList":[{"Key":"env","Value":"prod"}]}`
+	})
+	step := func(m Model, cmd tea.Cmd, stop func(tea.Msg) bool) (Model, tea.Cmd) {
+		for {
+			msg := cmd()
+			got, next := m.Update(msg)
+			m, cmd = got.(Model), next
+			if stop(msg) {
+				return m, cmd
+			}
+		}
+	}
+	m, cmd := step(m, m.doBackgroundRefresh(context.Background()), func(msg tea.Msg) bool {
+		progress, ok := msg.(backgroundRefreshProgressMsg)
+		return ok && progress.total > 0
+	})
+	return m, func(m Model) Model {
+		m, _ = step(m, cmd, func(msg tea.Msg) bool {
+			_, done := msg.(backgroundRefreshCompleteMsg)
+			return done
+		})
+		if got := lists.Load(); got != 1 {
+			t.Errorf("parameters were listed %d times, want once", got)
+		}
+		return m
+	}
+}
+
+func TestFirstLoadShowsInventoryBeforeTags(t *testing.T) {
+	m, finish := startFirstLoad(t)
+	if len(m.state.FilteredItems) != 60 {
+		t.Fatalf("%d parameters are shown while tags are fetched, want 60", len(m.state.FilteredItems))
+	}
+	if want := "Loading parameters from AWS... (tags 1 of 60)"; m.state.StatusMessage != want {
+		t.Errorf("status = %q, want %q", m.state.StatusMessage, want)
+	}
+
+	m = finish(m)
+	if len(m.state.FilteredItems) != 60 {
+		t.Fatalf("%d parameters are shown after the refresh, want 60", len(m.state.FilteredItems))
+	}
+	for _, e := range m.state.FilteredItems {
+		if e.Tags["env"] != "prod" {
+			t.Fatalf("%s has tags %v after the refresh", e.Name, e.Tags)
+		}
+	}
+}
+
+func TestFirstLoadKeepsViewWhenTagsArrive(t *testing.T) {
+	for _, mode := range []ViewMode{ViewModeList, ViewModeTree} {
+		m, finish := startFirstLoad(t)
+		m.state.Mode, m.state.Height = mode, 20
+		m.state.ExpandedPaths = map[string]bool{"/p": true}
+		m.state.FilterType, m.state.SortType, m.state.SortAscending = FilterString, SortByVersion, false
+		m.filterEntries()
+		m = updateModel(t, m, tea.KeyMsg{Type: tea.KeyEnd})
+		for range 5 { // the selection is neither at the top nor at the bottom
+			m = updateModel(t, m, tea.KeyMsg{Type: tea.KeyUp})
+		}
+		before := m.state
+
+		after := finish(m).state
+		if after.SelectedIndex != before.SelectedIndex || after.ScrollOffset != before.ScrollOffset {
+			t.Errorf("mode %d: row %d at scroll offset %d became row %d at %d", mode,
+				before.SelectedIndex, before.ScrollOffset, after.SelectedIndex, after.ScrollOffset)
+		}
+		if after.FilterType != before.FilterType || after.SortType != before.SortType || after.SortAscending != before.SortAscending {
+			t.Errorf("mode %d: filter or sort order changed", mode)
+		}
+		if !slices.EqualFunc(before.FilteredItems, after.FilteredItems, func(a, b cache.CacheEntry) bool { return a.Name == b.Name }) {
+			t.Errorf("mode %d: the rows changed", mode)
+		}
+	}
+}
+
+func TestFirstLoadAddsTagsToOpenDescribeView(t *testing.T) {
+	m, finish := startFirstLoad(t)
+	m = updateModel(t, m, keyRune('d'))
+	if m.state.DescribeEntry == nil {
+		t.Fatal("the describe view did not open")
+	}
+	m = finish(m)
+	if m.state.DescribeEntry.Tags["env"] != "prod" {
+		t.Errorf("describe view shows tags %v after the refresh", m.state.DescribeEntry.Tags)
 	}
 }
 

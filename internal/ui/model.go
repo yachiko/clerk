@@ -33,6 +33,7 @@ type Model struct {
 	ready         bool
 	quitting      bool
 	refreshing    bool
+	firstLoad     bool // the running refresh started without any entries
 	refreshCancel context.CancelFunc
 }
 
@@ -447,14 +448,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case refreshProgressChannelMsg:
 		// Start listening for progress updates
+		m.firstLoad = len(m.state.Entries) == 0
 		return m, waitForProgress(msg.ch)
 
 	case backgroundRefreshProgressMsg:
 		progress := fmt.Sprintf("%d parameters found", msg.current)
 		if msg.total > 0 {
 			progress = fmt.Sprintf("tags %d of %d", msg.current, msg.total)
+			if m.firstLoad && len(m.state.Entries) == 0 {
+				// The inventory is saved before the tags are fetched. Show it
+				// now, and the tags once they are all there.
+				m.reloadEntries()
+			}
 		}
-		if len(m.state.Entries) == 0 {
+		if m.firstLoad {
 			m.state.StatusMessage = fmt.Sprintf("Loading parameters from AWS... (%s)", progress)
 		} else {
 			m.state.StatusMessage = fmt.Sprintf("Refreshing cache... (%s)", progress)
@@ -484,9 +491,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Load entries from cache. An empty result is a valid answer from AWS,
 		// not a sign of being offline.
 		m.state.OfflineMode = false
-		m.state.Entries = m.cache.GetAll()
-		m.state.CacheAge = m.cache.GetAge()
-		m.filterEntries()
+		m.reloadEntries()
 		switch count := len(m.state.Entries); {
 		case tagsIncomplete:
 			m.state.StatusMessage = fmt.Sprintf("%d parameters loaded, but tags are incomplete; the next refresh adds them", count)
@@ -1482,6 +1487,27 @@ func (m *Model) updatePathSuggestions() {
 	} else {
 		m.state.CurrentSuggestion = ""
 		m.state.SuggestionIndex = -1
+	}
+}
+
+// reloadEntries replaces the entries with the cached ones, and keeps the
+// selection and the scroll position.
+func (m *Model) reloadEntries() {
+	m.state.Entries = m.cache.GetAll()
+	m.state.CacheAge = m.cache.GetAge()
+	scrollOffset := m.state.ScrollOffset
+	m.filterEntries()
+	m.state.ScrollOffset = scrollOffset
+	m.adjustScroll()
+
+	// The describe view can have been opened before the tags were known.
+	if m.state.DescribeEntry != nil {
+		for _, e := range m.state.Entries {
+			if e.Name == m.state.DescribeEntry.Name {
+				m.state.DescribeEntry.Tags = e.Tags
+				break
+			}
+		}
 	}
 }
 
