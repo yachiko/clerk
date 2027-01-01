@@ -165,8 +165,11 @@ Earlier versions let values saved in Clerk's config override the environment.
 
 Exported credentials (`AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, with
 `AWS_SESSION_TOKEN` for assumed roles) replace the credentials of the selected
-profile, while the region and other settings still come from that profile. Only
-`--profile` overrides exported credentials. With no profile selected, the
+profile, while the region and other settings still come from that profile. The
+same applies to web identity (`AWS_WEB_IDENTITY_TOKEN_FILE` with `AWS_ROLE_ARN`),
+which is used when no keys are exported. Only `--profile` overrides these.
+Container credentials (`AWS_CONTAINER_CREDENTIALS_*`) are used only when the
+selected profile has no credentials of its own. With no profile selected, the
 standard AWS credential chain applies, including roles. Clerk reports an error
 if no region can be resolved. Confirm the resolved account and region before
 mutations; `--verbose` prints them to stderr with the caller ARN, backend, and

@@ -13,6 +13,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 	"github.com/aws/aws-sdk-go-v2/service/ssm/types"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
@@ -46,8 +47,8 @@ type ClientOptions struct {
 	// ProfileSet distinguishes an omitted profile from an explicit --profile default.
 	ProfileSet bool
 	// PreferEnvCredentials takes credentials from the environment, when it holds
-	// a complete key pair, instead of from Profile. Region and other shared
-	// settings still come from Profile.
+	// a complete key pair or a web identity token file, instead of from Profile.
+	// Region and other shared settings still come from Profile.
 	PreferEnvCredentials bool
 	DescribePageSize     int32
 	DescribeMaxItems     int32
@@ -72,23 +73,41 @@ func LoadConfig(ctx context.Context, opts ClientOptions) (aws.Config, error) {
 	if opts.ProfileSet {
 		cfgOpts = append(cfgOpts, config.WithSharedConfigProfile(opts.Profile))
 	}
+	var webIdentity *config.EnvConfig
 	if opts.PreferEnvCredentials {
 		// The SDK lets an explicitly selected profile shadow environment
-		// credentials, so they have to be passed explicitly too.
+		// credentials, so they have to be passed explicitly too. Container
+		// credentials are left alone: the SDK uses them only for a profile without
+		// credentials, even when the profile comes from AWS_PROFILE.
 		env, err := config.NewEnvConfig()
 		if err != nil {
 			return aws.Config{}, fmt.Errorf("failed to read AWS environment: %w", err)
 		}
-		if env.Credentials.HasKeys() {
+		switch {
+		case env.Credentials.HasKeys():
 			cfgOpts = append(cfgOpts, config.WithCredentialsProvider(aws.CredentialsProviderFunc(
 				func(context.Context) (aws.Credentials, error) { return env.Credentials, nil },
 			)))
+		case opts.ProfileSet && env.WebIdentityTokenFilePath != "":
+			if env.RoleARN == "" {
+				return aws.Config{}, errors.New("AWS_WEB_IDENTITY_TOKEN_FILE is set but AWS_ROLE_ARN is not")
+			}
+			webIdentity = &env
+			// Keeps the SDK from resolving the profile's credentials, which may not
+			// be usable here. Replaced once the profile's settings are loaded.
+			cfgOpts = append(cfgOpts, config.WithCredentialsProvider(aws.AnonymousCredentials{}))
 		}
 	}
 
 	cfg, err := config.LoadDefaultConfig(ctx, cfgOpts...)
 	if err != nil {
 		return aws.Config{}, fmt.Errorf("failed to load AWS config: %w", err)
+	}
+	if webIdentity != nil {
+		cfg.Credentials = aws.NewCredentialsCache(stscreds.NewWebIdentityRoleProvider(
+			sts.NewFromConfig(cfg), webIdentity.RoleARN, stscreds.IdentityTokenFile(webIdentity.WebIdentityTokenFilePath),
+			func(o *stscreds.WebIdentityRoleOptions) { o.RoleSessionName = webIdentity.RoleSessionName },
+		))
 	}
 	if strings.TrimSpace(cfg.Region) == "" {
 		return aws.Config{}, fmt.Errorf("AWS region is not configured; pass --region, set config region, or configure AWS_REGION/a shared AWS profile")
