@@ -3,6 +3,7 @@ package ui
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -469,7 +470,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.refreshCancel = nil
 		}
 		m.refreshing = false
-		if msg.err != nil {
+		// The inventory is saved before the tags are fetched, so it is current
+		// even if the refresh was interrupted after that.
+		tagsIncomplete := errors.Is(msg.err, cache.ErrTagsIncomplete)
+		if msg.err != nil && !tagsIncomplete {
 			m.state.OfflineMode = len(m.state.Entries) > 0
 			if m.state.OfflineMode {
 				return m, func() tea.Msg {
@@ -485,9 +489,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.state.Entries = m.cache.GetAll()
 		m.state.CacheAge = m.cache.GetAge()
 		m.filterEntries()
-		if count := len(m.state.Entries); count == 0 {
+		switch count := len(m.state.Entries); {
+		case tagsIncomplete:
+			m.state.StatusMessage = fmt.Sprintf("%d parameters loaded, but tags are incomplete; the next refresh adds them", count)
+		case count == 0:
 			m.state.StatusMessage = "Cache refreshed - no parameters in this account and region"
-		} else {
+		default:
 			m.state.StatusMessage = fmt.Sprintf("Cache refreshed - %d parameters loaded", count)
 		}
 		return m, tea.Tick(3*time.Second, func(t time.Time) tea.Msg {
