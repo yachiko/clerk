@@ -134,8 +134,8 @@ Configuration is stored in `~/.clerk/config.json`.
 
 | Option              | Default               | Description                                          |
 | ------------------- | --------------------- | ---------------------------------------------------- |
-| `region`            | `""` (SDK resolution) | Explicit AWS region override                                           |
-| `profile`           | `""` (SDK default)    | AWS profile; empty uses standard SDK credential chain |
+| `region`            | `""` (SDK resolution) | Region when the environment sets none                                       |
+| `profile`           | `""` (SDK default)    | Profile when `AWS_PROFILE` is unset; empty uses standard SDK credential chain |
 | `cache_ttl`         | `3h`                  | Cache time-to-live                                   |
 | `clipboard_timeout` | `60s`                 | Clear clipboard after duration                       |
 | `default_type`      | `SecureString`        | Default parameter type                               |
@@ -154,16 +154,22 @@ Cache files live under `~/.clerk/cache/<account-id>/`; SSM uses
 They are separate per AWS account, region, and backend, so same-named values
 cannot collide. The location isn't user-configurable.
 
-Region and profile precedence is command flag, explicitly configured Clerk value,
-then the AWS SDK environment/shared configuration. An unset region produces an
-actionable error if the SDK cannot resolve one. Explicit `--profile default`
-selects that profile even when `AWS_PROFILE` names a different profile. Leaving
-the profile unset keeps the standard credential chain, including environment
-credentials and roles. While `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` are
-set, they replace the credentials of a configured profile, so wrappers that
-export assumed-role credentials work; the region and other settings still come
-from that profile. Only `--profile` overrides exported credentials. Confirm the
-resolved account and region before mutations.
+Region and profile are each resolved in this order, first match wins:
+
+1. Command-line flag (`--region`, `--profile`)
+2. Environment (`AWS_REGION` or `AWS_DEFAULT_REGION`; `AWS_PROFILE`)
+3. Value saved in Clerk's config (`region`, `profile`)
+4. AWS shared configuration (the region of the selected profile; the `default` profile)
+
+Earlier versions let values saved in Clerk's config override the environment.
+
+Exported credentials (`AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, with
+`AWS_SESSION_TOKEN` for assumed roles) replace the credentials of the selected
+profile, while the region and other settings still come from that profile. Only
+`--profile` overrides exported credentials. With no profile selected, the
+standard AWS credential chain applies, including roles. Clerk reports an error
+if no region can be resolved. Confirm the resolved account and region before
+mutations.
 
 Duration fields accept strings such as `3h` and legacy numeric nanoseconds;
 configuration saves use strings. Negative durations and invalid concurrency or
