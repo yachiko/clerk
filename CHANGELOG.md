@@ -16,9 +16,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - SLSA v1.0 build provenance attestation for every release artifact.
 - `make tag` target that creates and pushes the next patch version tag.
 - `--verbose` prints the resolved AWS identity (account, caller ARN, region, backend, credential source) to stderr (#34).
-- Browse title bar shows the account, region and backend in use (#58).
+- Browse title bar shows the account, region, backend and the role or user you are acting as (#58, #79).
 - `put` without a value asks for it at the terminal without echo (#49).
-- CI runs for pull requests targeting any branch, scans dependencies with `govulncheck`, and runs the moto integration suite (#45, #60, #61).
+- CI runs for pull requests targeting any branch, scans dependencies with `govulncheck`, and runs the moto integration suite (#45, #60, #61); CodeQL also scans pull requests targeting any branch (#86).
 
 ### Fixed
 - Review 01: verified plaintext transfers, create-only destinations, explicit overwrite permission, self-transfer rejection, protection metadata/tag preservation, partial failure reporting, and byte-preserving file/stdin inputs.
@@ -34,7 +34,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `cp`/`mv`: the destination tier is compared using parameter metadata (#37); parameter metadata lookups page through all results (#47); the transfer result carries the destination's tags and the cache entry is built from it (#62, #74).
 - An unsupported `--backend` is rejected before contacting AWS (#51).
 - The cache refuses to build a path without an account ID and region (#72); a repeated refresh in one process picks up new parameter versions (#59).
-- Integration `make` targets never reuse cached test results (#73).
+- Integration `make` targets never reuse cached test results (#73); `make test-integration-large` runs the scale specs instead of nothing (#88).
+- Browse: views are exactly as tall as the terminal, so the title bar is no longer pushed off the top (#78); a refresh whose tag phase was interrupted shows the refreshed list and says that tags are incomplete, instead of failing (#80); refresh progress names its phase ("parameters found", then "tags X of Y") (#81); the tree selection stays in range while filtering (#82); failed delete, move, copy, edit, label and tag actions show the AWS error code, action and resource (#83); a long AWS error is wrapped to the terminal width and stays until the next key press (#85).
 
 ### Changed
 - Browse detail starts masked; reveal/copy retrieves plaintext explicitly.
@@ -47,7 +48,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `list --tags` fetches stale tags concurrently and writes the cache once (#35); `list <pattern>` filters by name prefix on the server where that cannot change results (#44).
 - `refresh` saves the parameter inventory before fetching tags and uses a fixed pool of tag workers; an interrupted tag phase keeps the inventory, reports the partial result and exits non-zero (#59).
 - `get` no longer calls STS; with invalid credentials the error now comes from the parameter read (#55).
-- Browse: sorting uses the standard library (#46), only wheel events are requested from the mouse (#50), and only the selected version is decrypted; `describe_version_batch_size` is accepted but no longer has an effect (#52).
+- Browse: sorting uses the standard library (#46), only wheel events are requested from the mouse (#50), and only the selected version is decrypted (#52).
+- The `describe_version_batch_size` setting is removed. A config file that still contains it loads, and the next save drops it; `config get` and `config set` no longer know the key (#52, #84).
+- Unused internal code was removed and the tests share one fake AWS endpoint (#77, #84, #87).
 
 ### Security
 - Every GitHub Action pinned to a full commit SHA (with the major version in a trailing comment); Dependabot will keep the SHAs current.
