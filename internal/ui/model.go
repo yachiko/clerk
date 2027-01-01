@@ -61,8 +61,6 @@ func NewModel(client *aws.Client, cacheMgr *cache.Manager, cfg *config.Config) M
 // Init implements tea.Model
 func (m Model) Init() tea.Cmd {
 	return tea.Batch(
-		tea.EnterAltScreen,
-		tea.EnableMouseAllMotion,
 		m.loadEntries,
 		m.checkBackgroundRefresh,
 	)

@@ -50,6 +50,13 @@ Examples:
 	return browseCmd
 }
 
+// newBrowseProgram configures the terminal for the browse UI. Cell motion is the
+// narrowest mouse mode that still reports the wheel; reporting all motion would
+// redraw the screen on every pointer movement.
+func newBrowseProgram(model tea.Model, opts ...tea.ProgramOption) *tea.Program {
+	return tea.NewProgram(model, append([]tea.ProgramOption{tea.WithAltScreen(), tea.WithMouseCellMotion()}, opts...)...)
+}
+
 func runBrowse(cmd *cobra.Command, args []string) error {
 	// Short timeout for initial setup only
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -81,7 +88,7 @@ func runBrowse(cmd *cobra.Command, args []string) error {
 
 	// Create and run UI immediately - background refresh will load data
 	model := ui.NewModel(client, cacheMgr, cfg)
-	p := tea.NewProgram(model, tea.WithAltScreen())
+	p := newBrowseProgram(model)
 
 	if _, err := p.Run(); err != nil {
 		return fmt.Errorf("UI error: %w", err)
