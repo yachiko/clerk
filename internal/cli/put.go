@@ -38,7 +38,10 @@ Examples:
   clerk put "/dev/db_password" "mypassword123"
 
   # Create a secret from a file
-  clerk put "/dev/api_key" ./secrets/api_key.txt
+  clerk put "/dev/api_key" --file ./secrets/api_key.txt
+
+  # Create a secret from standard input
+  printf '%s' "$API_KEY" | clerk put "/dev/api_key" --stdin
 
   # Create with tags
   clerk put "/dev/db_password" "mypassword123" --tags "env=dev,team=backend"
