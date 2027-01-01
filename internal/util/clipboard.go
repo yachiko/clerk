@@ -97,15 +97,6 @@ func (cm *ClipboardManager) clearOwned(generation uint64) error {
 	return nil
 }
 
-// Clear clears only a value still owned by this manager.
-func (cm *ClipboardManager) Clear() error {
-	cm.mu.Lock()
-	generation := cm.generation
-	cm.mu.Unlock()
-	return cm.clearOwned(generation)
-}
-func (cm *ClipboardManager) Read() (string, error) { return cm.backend.ReadAll() }
-
 // Close cancels expiry and clears Clerk's current value if it still owns the clipboard.
 func (cm *ClipboardManager) Close() error {
 	cm.mu.Lock()
@@ -121,4 +112,3 @@ func (cm *ClipboardManager) Close() error {
 	cm.mu.Unlock()
 	return cm.clearOwned(generation)
 }
-func IsClipboardSupported() bool { return !clipboard.Unsupported }

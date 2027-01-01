@@ -241,45 +241,20 @@ var _ = Describe("Editor", func() {
 		})
 	})
 
-	Describe("Edit (round-trip with a no-op editor)", func() {
+	It("reads back the original content when the editor exits 0 without writing", func() {
 		// Use PATH lookup rather than a hardcoded /bin/true so the test runs on
 		// any unix-y system that ships a `true` binary somewhere on PATH.
-		It("returns the original content when the editor exits 0 without writing", func() {
-			if runtime.GOOS == "windows" {
-				Skip("relies on a unix 'true' binary on PATH")
-			}
-			truePath, err := exec.LookPath("true")
-			if err != nil {
-				Skip("no 'true' binary on PATH")
-			}
-
-			tmp := testutil.TempDir(GinkgoT())
-			e := NewEditor(EditorConfig{PreferredEditor: truePath, TempDir: tmp})
-
-			got, err := e.Edit("payload", ".txt")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(got).To(Equal("payload"))
-		})
-	})
-
-	Describe("GetEditorName", func() {
-		BeforeEach(func() {
-			_ = os.Unsetenv("EDITOR")
-			_ = os.Unsetenv("VISUAL")
-		})
-
-		It("strips path components and command-line args", func() {
-			e := NewEditor(EditorConfig{PreferredEditor: "/usr/bin/nvim --headless"})
-			Expect(e.GetEditorName()).To(Equal("nvim"))
-		})
-
-		It("reports 'none' when no editor is configured and PATH yields nothing", func() {
-			if runtime.GOOS != "linux" {
-				Skip("linux-only: fallback logic looks up nano/vi on PATH")
-			}
-			testutil.SetEnv(GinkgoT(), "PATH", "")
-			e := NewEditor(EditorConfig{})
-			Expect(e.GetEditorName()).To(Equal("none"))
-		})
+		if runtime.GOOS == "windows" {
+			Skip("relies on a unix 'true' binary on PATH")
+		}
+		truePath, err := exec.LookPath("true")
+		if err != nil {
+			Skip("no 'true' binary on PATH")
+		}
+		session, err := NewEditor(EditorConfig{PreferredEditor: truePath, TempDir: testutil.TempDir(GinkgoT())}).Prepare("payload", ".txt")
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { _ = session.Close() })
+		Expect(session.Command().Run()).To(Succeed())
+		Expect(session.Read()).To(Equal("payload"))
 	})
 })

@@ -143,7 +143,6 @@ Configuration is stored in `~/.clerk/config.json`.
 | `parallel_fetches`  | `10`                  | Concurrent API calls for refresh (1–50)               |
 | `describe_page_size` | `50`                | Metadata page size (1–50)                             |
 | `describe_max_items` | `0`                 | Refresh inventory cap; 0 means unlimited              |
-| `describe_version_batch_size` | `10`       | History value batch size                             |
 | `decrypt_by_default` | `false`             | Retrieve plaintext automatically in detail view       |
 | `browse_auto_refresh` | `true`             | Refresh stale metadata when browse starts             |
 | `browse_refresh_cooldown` | `5m`           | Minimum age for startup refresh                       |

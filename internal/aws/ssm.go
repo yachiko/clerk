@@ -537,62 +537,6 @@ func (c *Client) ListParameters(ctx context.Context, path string, recursive bool
 	return params, nil
 }
 
-// ListParametersByPath is the explicit compatibility path for installations
-// granted only ssm:GetParametersByPath. It is intentionally separate from the
-// inventory API because SSM includes String values in this response even when
-// WithDecryption is false. Callers must treat it as a scoped-read operation.
-func (c *Client) ListParametersByPath(ctx context.Context, path string, recursive bool) ([]ParameterMetadata, error) {
-	input := &ssm.GetParametersByPathInput{Path: aws.String(path), Recursive: aws.Bool(recursive), WithDecryption: aws.Bool(false)}
-	paginator := ssm.NewGetParametersByPathPaginator(c.ssm, input)
-	var params []ParameterMetadata
-	for paginator.HasMorePages() {
-		output, err := paginator.NextPage(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("failed to list parameters by path: %w", err)
-		}
-		for _, p := range output.Parameters {
-			params = append(params, ParameterMetadata{Name: aws.ToString(p.Name), Type: string(p.Type), Version: p.Version, LastModifiedDate: aws.ToTime(p.LastModifiedDate)})
-		}
-	}
-	return params, nil
-}
-
-// DescribeAllParameters retrieves metadata for all parameters
-func (c *Client) DescribeAllParameters(ctx context.Context) ([]ParameterMetadata, error) {
-	if c.backend == "secretsmanager" {
-		return c.listSecrets(ctx, "*")
-	}
-	var params []ParameterMetadata
-
-	input := &ssm.DescribeParametersInput{
-		MaxResults: aws.Int32(c.describePageSize),
-	}
-	paginator := ssm.NewDescribeParametersPaginator(c.ssm, input)
-
-	for paginator.HasMorePages() {
-		output, err := paginator.NextPage(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("failed to describe parameters: %w", err)
-		}
-
-		for _, p := range output.Parameters {
-			params = append(params, ParameterMetadata{
-				Name:             aws.ToString(p.Name),
-				Type:             string(p.Type),
-				Version:          p.Version,
-				LastModifiedDate: aws.ToTime(p.LastModifiedDate),
-			})
-
-			// Check max-items limit
-			if c.describeMaxItems > 0 && int32(len(params)) >= c.describeMaxItems {
-				return params[:c.describeMaxItems], nil
-			}
-		}
-	}
-
-	return params, nil
-}
-
 // DescribeParametersStream sends parameters to a channel as they're discovered
 func (c *Client) DescribeParametersStream(ctx context.Context, ch chan<- ParameterMetadata) (DescribeResult, error) {
 	if c.backend == "secretsmanager" {
@@ -808,13 +752,4 @@ func (c *Client) GetParameterByLabel(ctx context.Context, name, label string, wi
 		LastModifiedDate: aws.ToTime(p.LastModifiedDate),
 		ARN:              aws.ToString(p.ARN),
 	}, nil
-}
-
-// FindLabelVersion finds which version has a specific label
-func (c *Client) FindLabelVersion(ctx context.Context, name, label string) (int64, error) {
-	param, err := c.GetParameterByLabel(ctx, name, label, false)
-	if err != nil {
-		return 0, err
-	}
-	return param.Version, nil
 }

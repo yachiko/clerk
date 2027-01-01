@@ -227,19 +227,6 @@ func fetchEntryTags(ctx context.Context, client tagGetter, entry *cache.CacheEnt
 	return ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
 }
 
-// extractBasePath extracts the base path for API call
-func extractBasePath(pattern string) string {
-	if idx := strings.Index(pattern, "*"); idx > 0 {
-		basePath := pattern[:idx]
-		basePath = strings.TrimSuffix(basePath, "/")
-		if basePath == "" {
-			return "/"
-		}
-		return basePath
-	}
-	return pattern
-}
-
 // matchPath checks if a name matches the path pattern
 func matchPath(pattern, name string) bool {
 	ok, err := parammatch.Match(pattern, name)

@@ -1,7 +1,6 @@
 package util
 
 import (
-	"context"
 	"os"
 	"os/signal"
 	"sync"
@@ -15,17 +14,11 @@ type CleanupFunc func()
 type SignalHandler struct {
 	cleanupFuncs []CleanupFunc
 	mu           sync.Mutex
-	ctx          context.Context
-	cancel       context.CancelFunc
 }
 
 // NewSignalHandler creates a new signal handler
 func NewSignalHandler() *SignalHandler {
-	ctx, cancel := context.WithCancel(context.Background())
-	sh := &SignalHandler{
-		ctx:    ctx,
-		cancel: cancel,
-	}
+	sh := &SignalHandler{}
 	sh.setup()
 	return sh
 }
@@ -42,11 +35,6 @@ func (sh *SignalHandler) setup() {
 	}()
 }
 
-// Context returns the context that will be cancelled on signal
-func (sh *SignalHandler) Context() context.Context {
-	return sh.ctx
-}
-
 // RegisterCleanup registers a cleanup function to run on shutdown
 func (sh *SignalHandler) RegisterCleanup(fn CleanupFunc) {
 	sh.mu.Lock()
@@ -56,16 +44,10 @@ func (sh *SignalHandler) RegisterCleanup(fn CleanupFunc) {
 
 // cleanup runs all registered cleanup functions
 func (sh *SignalHandler) cleanup() {
-	sh.cancel()
 	sh.mu.Lock()
 	defer sh.mu.Unlock()
 
 	for i := len(sh.cleanupFuncs) - 1; i >= 0; i-- {
 		sh.cleanupFuncs[i]()
 	}
-}
-
-// Cleanup manually triggers cleanup
-func (sh *SignalHandler) Cleanup() {
-	sh.cleanup()
 }

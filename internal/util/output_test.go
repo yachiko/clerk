@@ -19,13 +19,6 @@ var _ = Describe("MaskValue", func() {
 	)
 })
 
-var _ = Describe("MaskValueFull", func() {
-	It("also returns a fixed mask", func() {
-		Expect(MaskValueFull("")).To(Equal("********"))
-		Expect(MaskValueFull("hello")).To(Equal("********"))
-	})
-})
-
 var _ = Describe("SanitizeTerminal", func() {
 	It("escapes terminal controls while retaining useful text", func() {
 		input := "safe\n\t\x1b[2J\r\x1b]52;c;data\a\u009bKunicode ✓"
@@ -70,18 +63,6 @@ var _ = Describe("Formatter", func() {
 			f := NewFormatter("plain", &buf)
 			Expect(f.Print("hello")).To(Succeed())
 			Expect(buf.String()).To(Equal("hello\n"))
-		})
-	})
-
-	Describe("styled helpers", func() {
-		It("are silent in JSON mode so they don't corrupt the stream", func() {
-			var buf bytes.Buffer
-			f := NewFormatter("json", &buf)
-			f.PrintSuccess("ok %s", "yes")
-			f.PrintError("nope %d", 1)
-			f.PrintWarning("watch")
-			f.PrintInfo("fyi")
-			Expect(buf.Bytes()).To(BeEmpty())
 		})
 	})
 })

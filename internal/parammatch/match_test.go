@@ -11,6 +11,10 @@ func TestMatchContract(t *testing.T) {
 		{"/dev/*", "/dev/api", true}, {"/dev/api*", "/dev/api_key", true},
 		{"*password*", "/prod/database/password", true}, {"/*/database/*", "/prod/database/password", true},
 		{"/Dev/*", "/dev/api", false}, {"flat", "flat", true},
+		{"", "/anything", true}, {"*", "/anything", true}, {"/*", "/anything", true},
+		{"/prod/*", "/prod", true}, {"/prod/*", "/dev/x", false}, {"/prod*", "/prod/x", true},
+		{"*pass*", "/api/key", false}, {"*key", "/api/key", true}, {"*key", "/api/secret", false},
+		{"plain", "/no-plain", false},
 	}
 	for _, tc := range cases {
 		got, err := Match(tc.pattern, tc.name)

@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-
-	"github.com/fatih/color"
 )
 
 // OutputFormat represents the output format
@@ -54,45 +52,8 @@ func (f *Formatter) printPlain(data any) error {
 	return err
 }
 
-// PrintSuccess prints a success message
-func (f *Formatter) PrintSuccess(format string, args ...any) {
-	if f.format == OutputJSON {
-		return
-	}
-	color.Green(format, args...)
-}
-
-// PrintError prints an error message
-func (f *Formatter) PrintError(format string, args ...any) {
-	if f.format == OutputJSON {
-		return
-	}
-	color.Red(format, args...)
-}
-
-// PrintWarning prints a warning message
-func (f *Formatter) PrintWarning(format string, args ...any) {
-	if f.format == OutputJSON {
-		return
-	}
-	color.Yellow(format, args...)
-}
-
-// PrintInfo prints an info message
-func (f *Formatter) PrintInfo(format string, args ...any) {
-	if f.format == OutputJSON {
-		return
-	}
-	color.Cyan(format, args...)
-}
-
 // MaskValue masks a secret value
 func MaskValue(value string) string {
-	return "********"
-}
-
-// MaskValueFull returns a fully masked value
-func MaskValueFull(value string) string {
 	return "********"
 }
 
