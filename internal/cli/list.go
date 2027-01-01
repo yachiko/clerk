@@ -3,10 +3,13 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"text/tabwriter"
 	"time"
 
@@ -108,23 +111,7 @@ func runList(cmd *cobra.Command, args []string) error {
 		entries = cacheMgr.Search(path)
 		if len(entries) > 0 {
 			if listShowTags {
-				for i := range entries {
-					if entries[i].TagsComplete && !entries[i].TagsFetchedAt.IsZero() && time.Since(entries[i].TagsFetchedAt) < 15*time.Minute {
-						continue
-					}
-					entries[i].TagsFetchedAt = time.Now()
-					tags, tagErr := client.GetParameterTags(ctx, entries[i].Name)
-					if tagErr != nil {
-						entries[i].TagsError = tagErr.Error()
-						entries[i].TagsComplete = false
-					} else {
-						entries[i].Tags = tags
-						entries[i].TagsError = ""
-						entries[i].TagsComplete = true
-					}
-					// A cache failure must not hide a successfully enriched list result.
-					_ = cacheMgr.Update(entries[i])
-				}
+				refreshStaleTags(ctx, client, cacheMgr, entries, cfg.ParallelFetches)
 			}
 			entries = cacheMgr.Sort(entries, sortBy)
 			return outputList(entries, sortBy, listShowTags)
@@ -148,24 +135,96 @@ func runList(cmd *cobra.Command, args []string) error {
 				LastModifiedDate: p.LastModifiedDate,
 				Tags:             p.Tags,
 			}
-			if listShowTags {
-				tags, tagErr := client.GetParameterTags(ctx, p.Name)
-				entry.TagsFetchedAt = time.Now()
-				if tagErr != nil {
-					entry.TagsError = tagErr.Error()
-				} else {
-					entry.Tags = tags
-					entry.TagsComplete = true
-				}
-			}
 			entries = append(entries, entry)
 		}
+	}
+	if listShowTags {
+		fetchStaleTags(ctx, client, entries, cfg.ParallelFetches)
 	}
 
 	// Sort
 	entries = cacheMgr.Sort(entries, sortBy)
 
 	return outputList(entries, sortBy, listShowTags)
+}
+
+// listTagTTL is how long cached tags are shown without being fetched again.
+const listTagTTL = 15 * time.Minute
+
+type tagGetter interface {
+	GetParameterTags(ctx context.Context, name string) (map[string]string, error)
+}
+
+type tagCache interface {
+	UpdateMany(entries []cache.CacheEntry) error
+}
+
+// refreshStaleTags updates entries in place with current tags and stores the
+// results in one cache write.
+func refreshStaleTags(ctx context.Context, client tagGetter, store tagCache, entries []cache.CacheEntry, parallel int) {
+	fetched := fetchStaleTags(ctx, client, entries, parallel)
+	if len(fetched) == 0 {
+		return
+	}
+	// A cache failure must not hide a successfully enriched list result.
+	_ = store.UpdateMany(fetched)
+}
+
+// fetchStaleTags fetches tags for every entry without fresh ones, running at
+// most parallel requests at a time, and updates entries in place. It returns
+// the entries worth caching: those whose fetch was cut short by ctx only carry
+// the error for display.
+func fetchStaleTags(ctx context.Context, client tagGetter, entries []cache.CacheEntry, parallel int) []cache.CacheEntry {
+	var stale []int
+	for i := range entries {
+		if !entries[i].TagsComplete || entries[i].TagsFetchedAt.IsZero() || time.Since(entries[i].TagsFetchedAt) >= listTagTTL {
+			stale = append(stale, i)
+		}
+	}
+
+	cacheable := make([]bool, len(stale))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(max(parallel, 1), len(stale)) {
+		wg.Go(func() {
+			for {
+				n := int(next.Add(1)) - 1
+				if n >= len(stale) {
+					return
+				}
+				cacheable[n] = fetchEntryTags(ctx, client, &entries[stale[n]])
+			}
+		})
+	}
+	wg.Wait()
+
+	var fetched []cache.CacheEntry
+	for n, i := range stale {
+		if cacheable[n] {
+			fetched = append(fetched, entries[i])
+		}
+	}
+	return fetched
+}
+
+// fetchEntryTags updates one entry and reports whether the outcome says
+// something about the parameter, rather than about ctx ending.
+func fetchEntryTags(ctx context.Context, client tagGetter, entry *cache.CacheEntry) bool {
+	err := ctx.Err()
+	if err == nil {
+		var tags map[string]string
+		tags, err = client.GetParameterTags(ctx, entry.Name)
+		if err == nil {
+			entry.Tags = tags
+			entry.TagsFetchedAt = time.Now()
+			entry.TagsComplete = true
+			entry.TagsError = ""
+			return true
+		}
+	}
+	entry.TagsError = err.Error()
+	entry.TagsComplete = false
+	return ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
 }
 
 // extractBasePath extracts the base path for API call

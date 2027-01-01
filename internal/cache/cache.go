@@ -237,11 +237,37 @@ func remove(es []CacheEntry, name string) []CacheEntry {
 	return es
 }
 func (m *Manager) Update(e CacheEntry) error {
-	e = cloneEntry(e)
+	return m.UpdateMany([]CacheEntry{e})
+}
+
+// UpdateMany adds or replaces entries in a single disk transaction. If a name
+// occurs more than once, the last entry wins.
+func (m *Manager) UpdateMany(entries []CacheEntry) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	updates := make([]CacheEntry, len(entries))
 	m.mu.Lock()
-	m.changes[e.Name] = &e
+	for i := range entries {
+		updates[i] = cloneEntry(entries[i])
+		m.changes[updates[i].Name] = &updates[i]
+	}
 	m.mu.Unlock()
-	return m.withDiskLock(func(d *CacheData) error { d.Entries = upsert(d.Entries, e); return nil })
+	return m.withDiskLock(func(d *CacheData) error {
+		index := make(map[string]int, len(d.Entries)+len(updates))
+		for i := range d.Entries {
+			index[d.Entries[i].Name] = i
+		}
+		for _, e := range updates {
+			if i, ok := index[e.Name]; ok {
+				d.Entries[i] = cloneEntry(e)
+				continue
+			}
+			index[e.Name] = len(d.Entries)
+			d.Entries = append(d.Entries, cloneEntry(e))
+		}
+		return nil
+	})
 }
 func (m *Manager) Delete(name string) error {
 	m.mu.Lock()
