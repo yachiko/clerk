@@ -123,6 +123,20 @@ func renderHelp(pairs ...string) string {
 	return strings.Join(parts, helpDescStyle.Render("  "))
 }
 
+// renderTitleBar renders a full-width title with the AWS account, region and
+// backend on the right, shortened to whatever space the title leaves.
+func (m Model) renderTitleBar(title string) string {
+	space := m.state.Width - lipgloss.Width(title) - titleStyle.GetHorizontalPadding()
+	if space <= 0 {
+		return titleStyle.Render(title)
+	}
+	awsContext := ""
+	if m.client != nil {
+		awsContext = truncateLine(fmt.Sprintf("%s | %s | %s", m.client.GetAccountID(), m.client.GetRegion(), m.client.GetBackend()), space)
+	}
+	return titleStyle.Render(title + strings.Repeat(" ", space-lipgloss.Width(awsContext)) + awsContext)
+}
+
 // renderBrowseView renders the main browse view
 func (m Model) renderBrowseView() string {
 	var lines []string
@@ -132,13 +146,7 @@ func (m Model) renderBrowseView() string {
 	if m.state.Mode == ViewModeTree {
 		mode = "TREE"
 	}
-	titleText := fmt.Sprintf(" CLERK - %s ", mode)
-	titlePad := m.state.Width - lipgloss.Width(titleText)
-	if titlePad < 0 {
-		titlePad = 0
-	}
-	title := titleStyle.Render(titleText + strings.Repeat(" ", titlePad))
-	lines = append(lines, title)
+	lines = append(lines, m.renderTitleBar(fmt.Sprintf(" CLERK - %s ", mode)))
 
 	// Type filter badge (right-aligned)
 	filterBadge := ""
@@ -451,13 +459,7 @@ func (m Model) renderDescribeView() string {
 	entry := m.state.DescribeEntry
 
 	// Title - full width
-	titleText := " DESCRIBE "
-	titlePad := m.state.Width - lipgloss.Width(titleText)
-	if titlePad < 0 {
-		titlePad = 0
-	}
-	title := titleStyle.Render(titleText + strings.Repeat(" ", titlePad))
-	output = append(output, title)
+	output = append(output, m.renderTitleBar(" DESCRIBE "))
 
 	// Empty line (equivalent to search bar in browse view for layout consistency)
 	output = append(output, "")
