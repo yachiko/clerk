@@ -122,7 +122,7 @@ func startRefreshWithProgress(ctx context.Context, cacheMgr *cache.Manager, clie
 	go func() {
 		progressCallback := func(current, total int) {
 			select {
-			case progressCh <- refreshEvent{current: current}:
+			case progressCh <- refreshEvent{current: current, total: total}:
 			default:
 				// Channel full, skip this update
 			}
@@ -146,6 +146,7 @@ type refreshProgressChannelMsg struct {
 }
 type refreshEvent struct {
 	current int
+	total   int // 0 while parameters are discovered, then the number of tag requests
 	done    bool
 	err     error
 }
@@ -160,7 +161,7 @@ func waitForProgress(ch chan refreshEvent) tea.Cmd {
 		if event.done {
 			return backgroundRefreshCompleteMsg{loadFromCache: true, err: event.err}
 		}
-		return backgroundRefreshProgressMsg{current: event.current, ch: ch}
+		return backgroundRefreshProgressMsg{current: event.current, total: event.total, ch: ch}
 	}
 }
 
@@ -171,6 +172,7 @@ type entriesLoadedMsg struct {
 type backgroundRefreshStartMsg struct{}
 type backgroundRefreshProgressMsg struct {
 	current int
+	total   int
 	ch      chan refreshEvent
 }
 type backgroundRefreshCompleteMsg struct {
@@ -455,11 +457,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, waitForProgress(msg.ch)
 
 	case backgroundRefreshProgressMsg:
-		// Update status with current count
+		progress := fmt.Sprintf("%d parameters found", msg.current)
+		if msg.total > 0 {
+			progress = fmt.Sprintf("tags %d of %d", msg.current, msg.total)
+		}
 		if len(m.state.Entries) == 0 {
-			m.state.StatusMessage = fmt.Sprintf("Loading parameters from AWS... (%d loaded)", msg.current)
+			m.state.StatusMessage = fmt.Sprintf("Loading parameters from AWS... (%s)", progress)
 		} else {
-			m.state.StatusMessage = fmt.Sprintf("Refreshing cache... (%d loaded)", msg.current)
+			m.state.StatusMessage = fmt.Sprintf("Refreshing cache... (%s)", progress)
 		}
 		// Continue waiting for more progress
 		return m, waitForProgress(msg.ch)
