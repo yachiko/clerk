@@ -139,7 +139,7 @@ test-integration: build moto-start
 ## Run integration tests with fixtures (hundreds of parameters)
 test-integration-large: build moto-start
 	@echo "Running large scale integration tests..."
-	MOTO_ENDPOINT=http://localhost:5000 $(GOTEST) -v -count=1 -tags=integration -timeout 10m ./internal/integration/... -run "LargeScale"
+	MOTO_ENDPOINT=http://localhost:5000 $(GOTEST) -v -count=1 -tags=integration -timeout 10m ./internal/integration/... -ginkgo.label-filter=scale
 	$(MAKE) moto-stop
 
 ## Run integration benchmarks
@@ -170,7 +170,7 @@ help:
 	@echo "  test-unit           - Run unit tests only"
 	@echo "  test-verbose        - Run tests with verbose output"
 	@echo "  test-integration    - Run integration tests with moto"
-	@echo "  test-integration-lg - Run large scale integration tests"
+	@echo "  test-integration-large - Run large scale integration tests"
 	@echo "  bench-integration   - Run integration benchmarks"
 	@echo "  test-all            - Run unit + integration tests"
 	@echo "  coverage            - Run tests with coverage report"
