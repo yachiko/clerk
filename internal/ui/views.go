@@ -274,20 +274,18 @@ func (m Model) renderBrowseView() string {
 
 	// Help line - varies by view mode
 	sortLabel := m.getSortLabel()
-	var help string
+	keys := []string{"↑↓", "navigate", "d", "describe", "e", "edit", "c", "copy", "m", "move", "p", "copy-to"}
 	if m.state.Mode == ViewModeTree {
-		help = "  " + renderHelp(
-			"↑↓", "navigate", "d", "describe", "e", "edit", "c", "copy",
-			"m", "move", "p", "copy-to", "space", "expand",
-			"s", "sort("+sortLabel+")", "S", "reverse", "f", "filter", "r", "refresh", "/", "search", "q", "quit",
-		) + "  "
+		keys = append(keys, "space", "expand")
 	} else {
-		help = "  " + renderHelp(
-			"↑↓", "navigate", "d", "describe", "e", "edit", "c", "copy",
-			"m", "move", "p", "copy-to", "t", "tree",
-			"s", "sort("+sortLabel+")", "S", "reverse", "f", "filter", "r", "refresh", "/", "search", "q", "quit",
-		) + "  "
+		keys = append(keys, "t", "tree")
 	}
+	keys = append(keys, "s", "sort("+sortLabel+")", "S", "reverse")
+	if m.hasTypeFilter() {
+		keys = append(keys, "f", "filter")
+	}
+	keys = append(keys, "r", "refresh", "/", "search", "q", "quit")
+	help := "  " + renderHelp(keys...) + "  "
 	lines = append(lines, help)
 
 	return strings.Join(lines, "\n")

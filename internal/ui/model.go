@@ -955,6 +955,9 @@ func (m Model) handleBrowseKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "f":
+		if !m.hasTypeFilter() {
+			return m, func() tea.Msg { return statusMsg("Type filter is not available for Secrets Manager") }
+		}
 		// Cycle through type filters: All -> SecureString -> String -> StringList -> All
 		switch m.state.FilterType {
 		case FilterAll:
@@ -1064,6 +1067,12 @@ func (m Model) handleBrowseKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	return m, nil
+}
+
+// hasTypeFilter reports whether entries can be filtered by type. All Secrets
+// Manager entries share one type, which is not among the SSM filter types.
+func (m Model) hasTypeFilter() bool {
+	return m.client == nil || m.client.GetBackend() != "secretsmanager"
 }
 
 // getSelectedEntry returns the selected entry based on current view mode
