@@ -346,6 +346,14 @@ func (c *Client) Transfer(ctx context.Context, input TransferInput) (TransferRes
 	if err != nil && !IsParameterNotFoundError(err) {
 		return result, fmt.Errorf("check destination: %w", err)
 	}
+	if destination != nil {
+		// GetParameter does not report the tier, so read it from the metadata.
+		destinationMetadata, err := c.GetParameterMetadata(ctx, destination.Name)
+		if err != nil {
+			return result, fmt.Errorf("read destination metadata: %w", err)
+		}
+		destination.Tier = destinationMetadata.Tier
+	}
 	if destination != nil && (destination.Type != source.Type || (destination.Tier != "" && source.Tier != "" && destination.Tier != source.Tier)) {
 		return result, fmt.Errorf("destination type/tier differs from source; choose a matching destination before overwrite")
 	}
