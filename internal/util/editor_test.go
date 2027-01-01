@@ -94,6 +94,9 @@ var _ = Describe("Editor", func() {
 			testutil.SetEnv(GinkgoT(), "USERPROFILE", home)
 			runtimeDir = testutil.TempDir(GinkgoT())
 			testutil.SetEnv(GinkgoT(), "XDG_RUNTIME_DIR", runtimeDir)
+			tempDir := testutil.TempDir(GinkgoT())
+			testutil.SetEnv(GinkgoT(), "TMPDIR", tempDir)
+			testutil.SetEnv(GinkgoT(), "TMP", tempDir)
 		})
 
 		It("uses a private directory under XDG_RUNTIME_DIR", func() {
@@ -142,29 +145,93 @@ var _ = Describe("Editor", func() {
 			Expect(os.ReadDir(target)).To(BeEmpty())
 		})
 
-		It("removes only leftover edit buffers older than a day", func() {
-			dir := filepath.Join(runtimeDir, "clerk")
-			Expect(os.Mkdir(dir, 0700)).To(Succeed())
-			age := func(name string, d time.Duration) string {
-				path := testutil.TempFile(GinkgoT(), dir, name, "secret")
+		Describe("leftovers", func() {
+			const buffer = "clerk-0123456789abcdef0123456789abcdef.txt"
+			var dir, oldTempDir string
+
+			age := func(path string, d time.Duration) string {
+				GinkgoHelper()
+				testutil.TempFile(GinkgoT(), filepath.Dir(path), filepath.Base(path), "secret")
 				Expect(os.Chtimes(path, time.Now().Add(-d), time.Now().Add(-d))).To(Succeed())
 				return path
 			}
-			leftover := age("clerk-old.txt", 25*time.Hour)
-			inUse := age("clerk-recent.txt", 23*time.Hour)
-			unrelated := age("other.txt", 25*time.Hour)
 
-			current := prepare()
+			BeforeEach(func() {
+				dir = filepath.Join(runtimeDir, "clerk")
+				Expect(os.Mkdir(dir, 0700)).To(Succeed())
+				oldTempDir = os.TempDir()
+			})
 
-			Expect(leftover).NotTo(BeAnExistingFile())
-			Expect(inUse).To(BeAnExistingFile())
-			Expect(unrelated).To(BeAnExistingFile())
-			Expect(current).To(BeAnExistingFile())
+			DescribeTable("removes old files that belong to an edit buffer",
+				func(name string) {
+					path := age(filepath.Join(dir, name), 25*time.Hour)
+					current := prepare()
+					Expect(path).NotTo(BeAnExistingFile())
+					Expect(current).To(BeAnExistingFile())
+				},
+				Entry("buffer", buffer),
+				Entry("vim swap file", "."+buffer+".swp"),
+				Entry("second vim swap file", "."+buffer+".swo"),
+				Entry("vim undo file", "."+buffer+".un~"),
+				Entry("backup", buffer+"~"),
+				Entry("nano emergency save", buffer+".save"),
+				Entry("emacs auto-save", "#"+buffer+"#"),
+			)
+
+			DescribeTable("keeps files that do not",
+				func(name string) {
+					path := age(filepath.Join(dir, name), 25*time.Hour)
+					prepare()
+					Expect(path).To(BeAnExistingFile())
+				},
+				Entry("unrelated", "other.txt"),
+				Entry("unrelated swap file", ".other.txt.swp"),
+				Entry("short random part", "clerk-0123.txt"),
+				Entry("random part that is not hex", "clerk-0123456789abcdef0123456789abcdeg.txt"),
+				Entry("other suffix", buffer+".orig.txt"),
+				Entry("other prefix", "my-"+buffer),
+			)
+
+			It("keeps recent files, which may be in use", func() {
+				recent := age(filepath.Join(dir, buffer), 23*time.Hour)
+				swap := age(filepath.Join(dir, "."+buffer+".swp"), 23*time.Hour)
+				prepare()
+				Expect(recent).To(BeAnExistingFile())
+				Expect(swap).To(BeAnExistingFile())
+			})
+
+			It("removes old buffers from the location earlier versions used", func() {
+				old := age(filepath.Join(oldTempDir, buffer), 25*time.Hour)
+				recent := age(filepath.Join(oldTempDir, "clerk-ffffffffffffffffffffffffffffffff.txt"), 23*time.Hour)
+				other := age(filepath.Join(oldTempDir, "clerk-notes.txt"), 25*time.Hour)
+				sideFile := age(filepath.Join(oldTempDir, buffer+"~"), 25*time.Hour)
+				prepare()
+				Expect(old).NotTo(BeAnExistingFile())
+				Expect(recent).To(BeAnExistingFile())
+				Expect(other).To(BeAnExistingFile())
+				Expect(sideFile).To(BeAnExistingFile())
+			})
+
+			It("does not touch symlinks or their targets", func() {
+				if runtime.GOOS == "windows" {
+					Skip("creating symlinks needs extra privileges")
+				}
+				target := age(filepath.Join(home, "target.txt"), 25*time.Hour)
+				for _, location := range []string{dir, oldTempDir} {
+					Expect(os.Symlink(target, filepath.Join(location, buffer))).To(Succeed())
+				}
+				prepare()
+				Expect(os.ReadFile(target)).To(Equal([]byte("secret")))
+				for _, location := range []string{dir, oldTempDir} {
+					_, err := os.Lstat(filepath.Join(location, buffer))
+					Expect(err).NotTo(HaveOccurred())
+				}
+			})
 		})
 
 		It("leaves an explicit TempDir as it is", func() {
 			dir := testutil.TempDir(GinkgoT())
-			old := testutil.TempFile(GinkgoT(), dir, "clerk-old.txt", "")
+			old := testutil.TempFile(GinkgoT(), dir, "clerk-0123456789abcdef0123456789abcdef.txt", "")
 			Expect(os.Chtimes(old, time.Now().Add(-48*time.Hour), time.Now().Add(-48*time.Hour))).To(Succeed())
 			session, err := NewEditor(EditorConfig{PreferredEditor: "true", TempDir: dir}).Prepare("secret", ".txt")
 			Expect(err).NotTo(HaveOccurred())

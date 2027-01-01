@@ -7,16 +7,22 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
 )
 
-const (
-	tempFilePrefix = "clerk-"
-	// leftoverAge is how old an edit buffer must be before it counts as
-	// abandoned. It is generous so a session in another terminal keeps its file.
-	leftoverAge = 24 * time.Hour
+// leftoverAge is how old an edit buffer must be before it counts as abandoned.
+// It is generous so a session in another terminal keeps its file.
+const leftoverAge = 24 * time.Hour
+
+var (
+	// bufferName matches exactly the names that createSecureTempFile generates.
+	bufferName = regexp.MustCompile(`^clerk-[0-9a-f]{32}\.[A-Za-z0-9]+$`)
+	// bufferOrSideFile also matches what editors put next to a buffer: vim swap
+	// and undo files, nano saves, emacs auto-saves and "~" backups.
+	bufferOrSideFile = regexp.MustCompile(`^[.#]?clerk-[0-9a-f]{32}\.[A-Za-z0-9]+(\.sw[a-z]|\.un~|\.save|~|#)?$`)
 )
 
 // EditorConfig configures the editor
@@ -96,13 +102,14 @@ func (e *Editor) createSecureTempFile(content string, extension string) (string,
 			return "", err
 		}
 		e.removeLeftovers(tempDir)
+		removeOldTempBuffers()
 	}
 
 	randBytes := make([]byte, 16)
 	if _, err := rand.Read(randBytes); err != nil {
 		return "", err
 	}
-	filename := fmt.Sprintf("%s%s%s", tempFilePrefix, hex.EncodeToString(randBytes), extension)
+	filename := fmt.Sprintf("clerk-%s%s", hex.EncodeToString(randBytes), extension)
 	tempPath := filepath.Join(tempDir, filename)
 
 	f, err := os.OpenFile(tempPath, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
@@ -169,23 +176,43 @@ func ensurePrivateDir(dir string) error {
 	return nil
 }
 
-// removeLeftovers deletes edit buffers abandoned by sessions that were killed.
-// It is best-effort: a failure must not prevent editing.
+// removeLeftovers deletes edit buffers and editor side files abandoned by
+// sessions that were killed. It is best-effort: a failure must not prevent
+// editing.
 func (e *Editor) removeLeftovers(dir string) {
+	for _, path := range abandonedFiles(dir, bufferOrSideFile, func(os.FileInfo) bool { return true }) {
+		_ = e.secureDelete(path)
+	}
+}
+
+// removeOldTempBuffers deletes buffers that earlier versions left in the system
+// temp directory. Others can write there, so it only unlinks the user's own
+// files: overwriting could reach another file through a link.
+func removeOldTempBuffers() {
+	for _, path := range abandonedFiles(os.TempDir(), bufferName, ownedByCurrentUser) {
+		_ = os.Remove(path)
+	}
+}
+
+// abandonedFiles lists the regular files in dir that match name and accept and
+// have not been modified for leftoverAge.
+func abandonedFiles(dir string, name *regexp.Regexp, accept func(os.FileInfo) bool) []string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return
+		return nil
 	}
+	var paths []string
 	for _, entry := range entries {
-		if !strings.HasPrefix(entry.Name(), tempFilePrefix) {
+		if !name.MatchString(entry.Name()) {
 			continue
 		}
+		// Info does not follow symlinks.
 		info, err := entry.Info()
-		if err != nil || !info.Mode().IsRegular() || time.Since(info.ModTime()) < leftoverAge {
-			continue
+		if err == nil && info.Mode().IsRegular() && time.Since(info.ModTime()) >= leftoverAge && accept(info) {
+			paths = append(paths, filepath.Join(dir, entry.Name()))
 		}
-		_ = e.secureDelete(filepath.Join(dir, entry.Name()))
 	}
+	return paths
 }
 
 // secureDelete overwrites and removes a file. The zero-overwrite is
