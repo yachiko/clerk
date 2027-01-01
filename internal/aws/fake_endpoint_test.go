@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -22,7 +23,8 @@ type fakeCall struct {
 	input     map[string]any
 }
 
-// fakeAWS answers STS GetCallerIdentity and delegates SSM operations to respond,
+// fakeAWS answers the STS operations clerk uses and the container credentials
+// endpoint at /container, and delegates SSM operations to respond,
 // which returns an HTTP status and a JSON-encodable body.
 type fakeAWS struct {
 	respond func(operation string, input map[string]any) (int, any)
@@ -32,6 +34,8 @@ type fakeAWS struct {
 	mu       sync.Mutex
 	calls    []fakeCall
 	stsCalls int
+	// webIdentity holds the last AssumeRoleWithWebIdentity request.
+	webIdentity url.Values
 }
 
 // startFakeAWS serves fake on a local endpoint and points the SDK at it, with
@@ -60,8 +64,22 @@ func startFakeAWS(fake *fakeAWS) {
 
 func (f *fakeAWS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer GinkgoRecover()
+	if r.URL.Path == "/container" {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"AccessKeyId":"CONTAINERKEY","SecretAccessKey":"secret","Token":"token","Expiration":"2099-01-01T00:00:00Z"}`)
+		return
+	}
 	target := r.Header.Get("X-Amz-Target")
 	if target == "" {
+		Expect(r.ParseForm()).To(Succeed())
+		if r.PostForm.Get("Action") == "AssumeRoleWithWebIdentity" {
+			f.mu.Lock()
+			f.webIdentity = r.PostForm
+			f.mu.Unlock()
+			w.Header().Set("Content-Type", "text/xml")
+			_, _ = io.WriteString(w, `<AssumeRoleWithWebIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><AssumeRoleWithWebIdentityResult><Credentials><AccessKeyId>WEBKEY</AccessKeyId><SecretAccessKey>websecret</SecretAccessKey><SessionToken>webtoken</SessionToken><Expiration>2099-01-01T00:00:00Z</Expiration></Credentials></AssumeRoleWithWebIdentityResult></AssumeRoleWithWebIdentityResponse>`)
+			return
+		}
 		f.mu.Lock()
 		f.stsCalls++
 		f.mu.Unlock()

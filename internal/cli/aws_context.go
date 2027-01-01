@@ -13,10 +13,10 @@ import (
 // resolveAWSOptions applies the single precedence order used by every data
 // command to region and profile: command-line flag, environment, value saved in
 // Clerk's config, then the SDK's shared-config defaults. Values found in the
-// environment are left for the SDK to read. Static credentials in the
-// environment (e.g. from an assume-role wrapper) beat those of any profile
-// except an explicit --profile; the profile still supplies the region and other
-// shared settings.
+// environment are left for the SDK to read. Static and web identity credentials
+// in the environment (e.g. from an assume-role wrapper or a CI job) beat those of
+// any profile except an explicit --profile; the profile still supplies the region
+// and other shared settings.
 func resolveAWSOptions(cmd *cobra.Command, cfg *config.Config) (aws.ClientOptions, error) {
 	if cfg == nil {
 		return aws.ClientOptions{}, fmt.Errorf("configuration is required")
