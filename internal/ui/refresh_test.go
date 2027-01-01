@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -121,5 +122,39 @@ func TestRefreshWithIncompleteTagsShowsInventory(t *testing.T) {
 		if !strings.Contains(m.state.StatusMessage, want) {
 			t.Errorf("status %q does not mention %q", m.state.StatusMessage, want)
 		}
+	}
+}
+
+func TestRefreshProgressNamesItsPhase(t *testing.T) {
+	m := newFakeAWSModel(t, "ssm", func(target string, _ []byte) (int, string) {
+		if target == "AmazonSSM.DescribeParameters" {
+			return 200, `{"Parameters":[{"Name":"/a","Type":"String","Version":1},{"Name":"/b","Type":"String","Version":1}]}`
+		}
+		return 200, `{"TagList":[]}`
+	})
+	for _, tt := range []struct {
+		name    string
+		entries []cache.CacheEntry
+		want    []string
+	}{
+		{"first load", nil, []string{
+			"Loading parameters from AWS... (1 parameters found)",
+			"Loading parameters from AWS... (2 parameters found)",
+			"Loading parameters from AWS... (tags 1 of 2)",
+			"Loading parameters from AWS... (tags 2 of 2)",
+		}},
+		{"refresh", []cache.CacheEntry{{Name: "/a"}}, []string{
+			"Refreshing cache... (1 parameters found)",
+			"Refreshing cache... (2 parameters found)",
+			// The tags are known from the first load, so there is no tag phase.
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := updateModel(t, m, entriesLoadedMsg{entries: tt.entries})
+			_, statuses := runRefresh(t, m, context.Background())
+			if got := statuses[:len(statuses)-1]; !slices.Equal(got, tt.want) {
+				t.Errorf("progress = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
