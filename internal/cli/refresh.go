@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -24,7 +25,9 @@ func InitRefreshCommand() *cobra.Command {
 This command fetches parameter names, types, versions, modification dates, and tags.
 Secret values are NOT cached for security reasons.
 
-The refresh process uses parallel fetching to speed up the operation.
+The parameter list is saved first, then tags are fetched in parallel. If fetching
+tags is interrupted, the list stays usable and the command exits with an error;
+run it again to fetch the remaining tags.
 
 Examples:
   # Refresh cache
@@ -80,7 +83,14 @@ func runRefresh(cmd *cobra.Command, args []string) error {
 	if globalOpts.Output != "json" {
 		color.Cyan("Loading parameters...")
 		progressCb = func(current, total int) {
-			fmt.Printf("\rLoaded: %d", current)
+			if total == 0 {
+				fmt.Printf("\rLoaded: %d", current)
+				return
+			}
+			if current == 1 {
+				fmt.Println()
+			}
+			fmt.Printf("\rTags loaded: %d of %d", current, total)
 		}
 	}
 
@@ -88,24 +98,31 @@ func runRefresh(cmd *cobra.Command, args []string) error {
 	effectiveRegion := client.GetRegion()
 
 	err = cacheMgr.Refresh(ctx, client, effectiveRegion, cfg.ParallelFetches, progressCb)
-	if err != nil {
-		return fmt.Errorf("failed to refresh cache: %w", err)
-	}
 
 	if globalOpts.Output != "json" {
 		fmt.Println() // New line after progress
 	}
 
-	duration := time.Since(startTime)
-
-	// Get new stats
-	newStats := cacheMgr.GetStats()
-
-	// Output result
-	return outputRefreshResult(prevStats, newStats, duration, cfg.CacheTTL)
+	return reportRefresh(err, prevStats, cacheMgr.GetStats(), time.Since(startTime), cfg.CacheTTL)
 }
 
-func outputRefreshResult(prev, current cache.CacheStats, duration, ttl time.Duration) error {
+// reportRefresh prints the result of a refresh that stored an inventory. It
+// returns an error unless the refresh was complete.
+func reportRefresh(refreshErr error, prev, current cache.CacheStats, duration, ttl time.Duration) error {
+	partial := errors.Is(refreshErr, cache.ErrTagsIncomplete)
+	if refreshErr != nil && !partial {
+		return fmt.Errorf("failed to refresh cache: %w", refreshErr)
+	}
+	if err := outputRefreshResult(prev, current, duration, ttl, partial); err != nil {
+		return err
+	}
+	if partial {
+		return fmt.Errorf("%w; run the command again to fetch the rest", refreshErr)
+	}
+	return nil
+}
+
+func outputRefreshResult(prev, current cache.CacheStats, duration, ttl time.Duration, tagsIncomplete bool) error {
 	if globalOpts.Output == "json" {
 		result := struct {
 			TotalParameters int     `json:"total_parameters"`
@@ -115,12 +132,14 @@ func outputRefreshResult(prev, current cache.CacheStats, duration, ttl time.Dura
 			DurationSeconds float64 `json:"duration_seconds"`
 			Added           int     `json:"added,omitempty"`
 			Removed         int     `json:"removed,omitempty"`
+			TagsIncomplete  bool    `json:"tags_incomplete,omitempty"`
 		}{
 			TotalParameters: current.TotalEntries,
 			PreviousCount:   prev.TotalEntries,
 			Region:          current.Region,
 			LastRefresh:     current.LastRefresh.Format(time.RFC3339),
 			DurationSeconds: duration.Seconds(),
+			TagsIncomplete:  tagsIncomplete,
 		}
 
 		if current.TotalEntries > prev.TotalEntries {
@@ -136,7 +155,11 @@ func outputRefreshResult(prev, current cache.CacheStats, duration, ttl time.Dura
 
 	// Plain output
 	fmt.Println()
-	color.Green("✓ Cache refreshed successfully")
+	if tagsIncomplete {
+		color.Yellow("Parameter inventory saved, but tags are incomplete")
+	} else {
+		color.Green("✓ Cache refreshed successfully")
+	}
 	fmt.Println()
 
 	color.Cyan("Statistics:")
