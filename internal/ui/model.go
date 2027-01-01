@@ -589,23 +589,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if err != nil {
 				return editCompleteMsg{err: fmt.Errorf("failed to read edited value: %w", err)}
 			}
-			if newValue == msg.original.Value {
-				return statusMsg("No changes made")
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			current, err := m.client.GetParameter(ctx, msg.name, false)
-			if err != nil {
-				return editCompleteMsg{err: fmt.Errorf("failed to check current version: %w", err)}
-			}
-			if current.Version != msg.original.Version {
-				return editCompleteMsg{err: fmt.Errorf("parameter changed from version %d to %d while editing; review and retry", msg.original.Version, current.Version)}
-			}
-			output, err := m.client.PutParameter(ctx, &aws.PutParameterInput{Name: msg.name, Value: newValue, Type: msg.original.Type, Overwrite: true, KMSKeyID: msg.original.KMSKeyID, Description: msg.original.Description, Tier: msg.original.Tier, AllowedPattern: msg.original.AllowedPattern, Policies: msg.original.Policies, DataType: msg.original.DataType})
-			if err != nil {
-				return editCompleteMsg{err: fmt.Errorf("failed to update: %w", err)}
-			}
-			return editCompleteMsg{name: msg.name, newValue: newValue, version: output.Version}
+			return m.saveEdit(msg.name, msg.original, newValue)
 		})
 
 	case deleteCompleteMsg:
@@ -1829,6 +1813,40 @@ func (m Model) editSecret(name string) tea.Cmd {
 		}
 		return editPreparedMsg{name: name, original: *param, session: session}
 	}
+}
+
+// saveEdit writes an edited value as a new version, unless nothing changed.
+func (m Model) saveEdit(name string, original aws.Parameter, edited string) tea.Msg {
+	newValue := trimEditorNewline(original.Value, edited)
+	if newValue == original.Value {
+		return statusMsg("No changes made")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	current, err := m.client.GetParameter(ctx, name, false)
+	if err != nil {
+		return editCompleteMsg{err: fmt.Errorf("failed to check current version: %w", err)}
+	}
+	if current.Version != original.Version {
+		return editCompleteMsg{err: fmt.Errorf("parameter changed from version %d to %d while editing; review and retry", original.Version, current.Version)}
+	}
+	output, err := m.client.PutParameter(ctx, &aws.PutParameterInput{Name: name, Value: newValue, Type: original.Type, Overwrite: true, KMSKeyID: original.KMSKeyID, Description: original.Description, Tier: original.Tier, AllowedPattern: original.AllowedPattern, Policies: original.Policies, DataType: original.DataType})
+	if err != nil {
+		return editCompleteMsg{err: fmt.Errorf("failed to update: %w", err)}
+	}
+	return editCompleteMsg{name: name, newValue: newValue, version: output.Version}
+}
+
+// trimEditorNewline removes the line terminator that editors add when saving.
+// A value that already ended in a newline is returned exactly as edited.
+func trimEditorNewline(original, edited string) string {
+	if strings.HasSuffix(original, "\n") {
+		return edited
+	}
+	if trimmed, ok := strings.CutSuffix(edited, "\r\n"); ok {
+		return trimmed
+	}
+	return strings.TrimSuffix(edited, "\n")
 }
 
 // initiateDelete starts the delete confirmation flow
