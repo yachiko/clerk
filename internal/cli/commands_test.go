@@ -5,6 +5,7 @@ import (
 	. "github.com/onsi/gomega"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 var _ = Describe("value input modes", func() {
@@ -28,6 +29,26 @@ var _ = Describe("value input modes", func() {
 	It("rejects a missing explicit file", func() {
 		_, err := resolveValue("ignored", filepath.Join(GinkgoT().TempDir(), "missing"), false, os.Stdin)
 		Expect(err).To(HaveOccurred())
+	})
+})
+
+var _ = Describe("put help", func() {
+	It("documents file input with --file and --stdin, never positionally", func() {
+		help := InitPutCommand().Long
+		Expect(help).To(ContainSubstring(`clerk put "/dev/api_key" --file ./secrets/api_key.txt`))
+		Expect(help).To(ContainSubstring(`clerk put "/dev/api_key" --stdin`))
+
+		for _, line := range strings.Split(help, "\n") {
+			_, args, found := strings.Cut(line, "clerk put ")
+			if !found {
+				continue
+			}
+			fields := strings.Fields(args)
+			Expect(len(fields)).To(BeNumerically(">=", 2), line)
+			// The second field is either a flag or the literal value, which
+			// must not look like a path.
+			Expect(strings.Trim(fields[1], `"`)).NotTo(MatchRegexp(`^(\.{0,2}|~)/`), line)
+		}
 	})
 })
 
