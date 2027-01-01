@@ -182,3 +182,20 @@ func TestUpdateManyWithoutEntriesDoesNotWrite(t *testing.T) {
 		t.Fatalf("expected no cache file, stat returned %v", err)
 	}
 }
+
+func TestRepeatedRefreshInOneManagerPicksUpNewVersions(t *testing.T) {
+	m := newTestManager(t)
+	for version := int64(1); version <= 2; version++ {
+		client := refreshFake{
+			entries: []aws.ParameterMetadata{{Name: "/one", Version: version}},
+			result:  aws.DescribeResult{Complete: true},
+			tags:    map[string]string{},
+		}
+		if err := m.Refresh(context.Background(), client, "us-east-1", 1, nil); err != nil {
+			t.Fatal(err)
+		}
+		if entry, ok := m.Get("/one"); !ok || entry.Version != version {
+			t.Fatalf("got %#v, want version %d", entry, version)
+		}
+	}
+}

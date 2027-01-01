@@ -4,9 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -228,6 +229,19 @@ func upsert(es []CacheEntry, e CacheEntry) []CacheEntry {
 	}
 	return append(es, cloneEntry(e))
 }
+
+// sameEntry reports whether a and b hold the same data. Unlike
+// reflect.DeepEqual it treats an entry as equal to its copy read back from
+// disk, which has no monotonic clock reading and no empty tag map.
+func sameEntry(a, b CacheEntry) bool {
+	return a.Name == b.Name && a.Type == b.Type && a.Version == b.Version &&
+		a.LastModifiedDate.Equal(b.LastModifiedDate) &&
+		maps.Equal(a.Tags, b.Tags) && a.TagsFetchedAt.Equal(b.TagsFetchedAt) &&
+		a.TagsComplete == b.TagsComplete && a.TagsError == b.TagsError &&
+		slices.EqualFunc(a.VersionHistory, b.VersionHistory, func(x, y VersionHistoryEntry) bool {
+			return x.Version == y.Version && x.Modified.Equal(y.Modified)
+		})
+}
 func remove(es []CacheEntry, name string) []CacheEntry {
 	for i := range es {
 		if es[i].Name == name {
@@ -388,7 +402,7 @@ func (m *Manager) Refresh(ctx context.Context, client RefreshClient, region stri
 		for name, before := range start {
 			if _, stillPresent := current[name]; !stillPresent {
 				next.Entries = remove(next.Entries, name)
-			} else if !reflect.DeepEqual(before, current[name]) {
+			} else if !sameEntry(before, current[name]) {
 				next.Entries = upsert(next.Entries, current[name])
 			}
 		}
