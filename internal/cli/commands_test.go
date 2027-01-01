@@ -131,6 +131,36 @@ var _ = Describe("Secrets Manager safety", func() {
 		Expect(requireWritableBackend()).To(MatchError(ContainSubstring("read-only")))
 	})
 
+	DescribeTable("passes names to get untouched",
+		func(input string) {
+			name, version, label, err := parseGetIdentifier(input, "secretsmanager")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(name).To(Equal(input))
+			Expect(version).To(BeZero())
+			Expect(label).To(BeEmpty())
+		},
+		Entry("email-like name", "user@example.com"),
+		Entry("name ending like a version", "app/user@2"),
+		Entry("name ending in @latest", "app/user@latest"),
+		Entry("name with a colon", "app:prod"),
+		Entry("ARN", "arn:aws:secretsmanager:us-east-1:123456789012:secret:user@example.com-AbCdEf"),
+	)
+
+	It("keeps the version and label shorthand for get with the ssm backend", func() {
+		name, version, _, err := parseGetIdentifier("/dev/db@3", "ssm")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(name).To(Equal("/dev/db"))
+		Expect(version).To(Equal(int64(3)))
+
+		name, _, label, err := parseGetIdentifier("/dev/db:prod", "ssm")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(name).To(Equal("/dev/db"))
+		Expect(label).To(Equal("prod"))
+
+		_, _, _, err = parseGetIdentifier("user@example.com", "ssm")
+		Expect(err).To(MatchError(ContainSubstring("invalid version number")))
+	})
+
 	It("rejects simultaneous Secrets Manager version selectors", func() {
 		Expect(validateSecretVersionSelectors("AWSCURRENT", "id")).To(MatchError(ContainSubstring("cannot be used together")))
 		Expect(validateSecretVersionSelectors("AWSCURRENT", "")).To(Succeed())

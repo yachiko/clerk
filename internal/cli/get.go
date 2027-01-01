@@ -31,12 +31,13 @@ func InitGetCommand() *cobra.Command {
 		Long: `Retrieve the value of a secret from AWS Parameter Store.
 
 With --backend secretsmanager, use --stage or --version-id to select a
-Secrets Manager version. SecretBinary values are displayed as base64.
+Secrets Manager version. The name is used as given, so it may contain "@".
+SecretBinary values are displayed as base64.
 
 By default, the secret is decrypted and displayed. Use --mask to show
 a masked version of the value.
 
-You can specify a version or label:
+For Parameter Store, you can specify a version or label:
   - /dev/secret@3        - get version 3
   - /dev/secret@latest   - get latest version (default)
   - /dev/secret:prod     - get version with label "prod"
@@ -82,7 +83,7 @@ func runGet(cmd *cobra.Command, args []string) error {
 	nameWithVersionOrLabel := args[0]
 
 	// Parse name, version, and label
-	name, version, label, err := parseNameVersionLabel(nameWithVersionOrLabel)
+	name, version, label, err := parseGetIdentifier(nameWithVersionOrLabel, globalOpts.Backend)
 	if err != nil {
 		return err
 	}
@@ -110,9 +111,6 @@ func runGet(cmd *cobra.Command, args []string) error {
 	}
 
 	if globalOpts.Backend == "secretsmanager" {
-		if version > 0 || label != "" {
-			return fmt.Errorf("SSM @version and :label selectors are not supported with the secretsmanager backend; use --stage or --version-id")
-		}
 		param, err := client.GetSecret(ctx, name, getStage, getVersionID)
 		if err != nil {
 			return fmt.Errorf("failed to get secret: %w", err)
@@ -180,6 +178,16 @@ func validateSecretVersionSelectors(stage, versionID string) error {
 		return fmt.Errorf("--stage and --version-id cannot be used together")
 	}
 	return nil
+}
+
+// parseGetIdentifier splits the argument of get for the selected backend.
+// Only Parameter Store uses the version and label shorthand: "@" is valid in a
+// Secrets Manager name, whose version is chosen with --stage or --version-id.
+func parseGetIdentifier(input, backend string) (string, int64, string, error) {
+	if backend == "secretsmanager" {
+		return input, 0, "", nil
+	}
+	return parseNameVersionLabel(input)
 }
 
 // parseNameVersionLabel parses "name@version" or "name:label" format
