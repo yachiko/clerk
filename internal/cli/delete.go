@@ -18,6 +18,10 @@ import (
 
 var deleteForce bool
 
+// deleteTimeout bounds the AWS calls before and after the confirmation, each
+// separately. Tests shorten it.
+var deleteTimeout = 30 * time.Second
+
 // InitDeleteCommand initializes the DELETE command
 func InitDeleteCommand() *cobra.Command {
 	deleteCmd := &cobra.Command{
@@ -26,7 +30,8 @@ func InitDeleteCommand() *cobra.Command {
 		Long: `Delete a secret from AWS Parameter Store.
 
 By default, you will be prompted for confirmation before deletion.
-Use --force to skip the confirmation prompt.
+Use --force to skip the confirmation prompt. It is required in scripts and with
+--output json.
 
 WARNING: This action cannot be undone. The parameter and all its 
 version history will be permanently deleted.
@@ -53,13 +58,19 @@ func runDelete(cmd *cobra.Command, args []string) error {
 	if err := requireWritableBackend(); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), deleteTimeout)
 	defer cancel()
 
 	name := args[0]
 
 	if err := validateParameterIdentifier(name, false); err != nil {
 		return err
+	}
+	if !deleteForce && globalOpts.Output == "json" {
+		return fmt.Errorf("--force is required to delete with JSON output")
+	}
+	if !deleteForce && !stdinIsTerminal() {
+		return fmt.Errorf("cannot ask for confirmation without a terminal; pass --force to delete")
 	}
 
 	// Load config
@@ -99,6 +110,9 @@ func runDelete(cmd *cobra.Command, args []string) error {
 			color.Yellow("Deletion cancelled")
 			return nil
 		}
+		// A slow answer must not use up the time for the deletion itself.
+		ctx, cancel = context.WithTimeout(context.Background(), deleteTimeout)
+		defer cancel()
 	}
 
 	// Delete parameter
