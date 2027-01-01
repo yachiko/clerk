@@ -32,14 +32,18 @@ type ClientOptions struct {
 	Region  string
 	Profile string
 	// ProfileSet distinguishes an omitted profile from an explicit --profile default.
-	ProfileSet       bool
-	DescribePageSize int32
-	DescribeMaxItems int32
-	Backend          string
+	ProfileSet bool
+	// PreferEnvCredentials takes credentials from the environment, when it holds
+	// a complete key pair, instead of from Profile. Region and other shared
+	// settings still come from Profile.
+	PreferEnvCredentials bool
+	DescribePageSize     int32
+	DescribeMaxItems     int32
+	Backend              string
 }
 
-// NewClient creates a new AWS SSM client
-func NewClient(ctx context.Context, opts ClientOptions) (*Client, error) {
+// LoadConfig resolves the AWS SDK configuration for opts without calling AWS.
+func LoadConfig(ctx context.Context, opts ClientOptions) (aws.Config, error) {
 	var cfgOpts []func(*config.LoadOptions) error
 
 	if opts.Region != "" {
@@ -48,13 +52,35 @@ func NewClient(ctx context.Context, opts ClientOptions) (*Client, error) {
 	if opts.ProfileSet {
 		cfgOpts = append(cfgOpts, config.WithSharedConfigProfile(opts.Profile))
 	}
+	if opts.PreferEnvCredentials {
+		// The SDK lets an explicitly selected profile shadow environment
+		// credentials, so they have to be passed explicitly too.
+		env, err := config.NewEnvConfig()
+		if err != nil {
+			return aws.Config{}, fmt.Errorf("failed to read AWS environment: %w", err)
+		}
+		if env.Credentials.HasKeys() {
+			cfgOpts = append(cfgOpts, config.WithCredentialsProvider(aws.CredentialsProviderFunc(
+				func(context.Context) (aws.Credentials, error) { return env.Credentials, nil },
+			)))
+		}
+	}
 
 	cfg, err := config.LoadDefaultConfig(ctx, cfgOpts...)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load AWS config: %w", err)
+		return aws.Config{}, fmt.Errorf("failed to load AWS config: %w", err)
 	}
 	if strings.TrimSpace(cfg.Region) == "" {
-		return nil, fmt.Errorf("AWS region is not configured; pass --region, set config region, or configure AWS_REGION/a shared AWS profile")
+		return aws.Config{}, fmt.Errorf("AWS region is not configured; pass --region, set config region, or configure AWS_REGION/a shared AWS profile")
+	}
+	return cfg, nil
+}
+
+// NewClient creates a new AWS SSM client
+func NewClient(ctx context.Context, opts ClientOptions) (*Client, error) {
+	cfg, err := LoadConfig(ctx, opts)
+	if err != nil {
+		return nil, err
 	}
 
 	pageSize := opts.DescribePageSize
