@@ -860,14 +860,6 @@ func (m Model) renderValuePanel(width, height int) string {
 	return panelStyle.Render(content)
 }
 
-// min returns the minimum of two integers
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 // renderDescribeBox renders the parameter info as a compact header line
 func (m Model) renderDescribeBox(entry *cache.CacheEntry) string {
 	showModified := m.state.Width >= 100
