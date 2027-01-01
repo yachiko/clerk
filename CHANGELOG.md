@@ -36,6 +36,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The cache refuses to build a path without an account ID and region (#72); a repeated refresh in one process picks up new parameter versions (#59).
 - Integration `make` targets never reuse cached test results (#73); `make test-integration-large` runs the scale specs instead of nothing (#88).
 - Browse: views are exactly as tall as the terminal, so the title bar is no longer pushed off the top (#78); a refresh whose tag phase was interrupted shows the refreshed list and says that tags are incomplete, instead of failing (#80); refresh progress names its phase ("parameters found", then "tags X of Y") (#81); the tree selection stays in range while filtering (#82); failed delete, move, copy, edit, label and tag actions show the AWS error code, action and resource (#83); a long AWS error is wrapped to the terminal width and stays until the next key press (#85).
+- Browse: Ctrl+C leaves the search field instead of doing nothing (#90); on a first load the parameters appear as soon as the inventory is saved, before all tags are fetched (#91); the help line fits the terminal width and always keeps `q:quit` (#92); no view is ever taller than the terminal: lists, panels, dialogs and suggestion lists shrink, long values scroll by wrapped line, and below a minimum size a "Terminal too small" message is shown (#93).
+- Integration `make` targets stop the moto container when the tests fail or are interrupted (#95).
 
 ### Changed
 - Browse detail starts masked; reveal/copy retrieves plaintext explicitly.
