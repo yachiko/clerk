@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -385,6 +386,13 @@ func (c *Client) Transfer(ctx context.Context, input TransferInput) (TransferRes
 	result.Destination = verified
 	if verified.Type != source.Type || verified.Value != source.Value {
 		return result, fmt.Errorf("destination was written but verification failed; source retained")
+	}
+	if destination == nil {
+		verified.Tags = maps.Clone(source.Tags)
+	} else if tags, tagErr := c.GetParameterTags(ctx, verified.Name); tagErr == nil {
+		// An overwrite keeps tags the source does not have, so read them back. A
+		// failure leaves them unknown; the transfer itself has succeeded.
+		verified.Tags = tags
 	}
 	if !input.Move {
 		return result, nil
