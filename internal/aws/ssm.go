@@ -465,7 +465,10 @@ func (c *Client) ListParameters(ctx context.Context, path string, recursive bool
 	}
 	var params []ParameterMetadata
 	_ = recursive // retained for source compatibility
-	input := &ssm.DescribeParametersInput{MaxResults: aws.Int32(c.describePageSize)}
+	input := &ssm.DescribeParametersInput{
+		MaxResults:       aws.Int32(c.describePageSize),
+		ParameterFilters: nameFilters(path), // Match below remains the final filter.
+	}
 	paginator := ssm.NewDescribeParametersPaginator(c.ssm, input)
 
 	for paginator.HasMorePages() {
