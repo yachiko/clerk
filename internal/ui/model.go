@@ -1,8 +1,11 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -1444,23 +1447,7 @@ func (m *Model) updatePathSuggestions() {
 		}
 	}
 
-	// Convert map to sorted slice
-	var alternatives []string
-	for segment := range segmentMap {
-		alternatives = append(alternatives, segment)
-	}
-
-	// Sort alternatives alphabetically
-	if len(alternatives) > 1 {
-		for i := 0; i < len(alternatives)-1; i++ {
-			for j := i + 1; j < len(alternatives); j++ {
-				if alternatives[j] < alternatives[i] {
-					alternatives[i], alternatives[j] = alternatives[j], alternatives[i]
-				}
-			}
-		}
-	}
-
+	alternatives := slices.Sorted(maps.Keys(segmentMap))
 	m.state.SuggestionAlternatives = alternatives
 
 	if len(alternatives) > 0 {
@@ -1481,7 +1468,8 @@ func (m *Model) filterEntries() {
 	if entry := m.getSelectedEntry(); entry != nil {
 		selectedName = entry.Name
 	}
-	var filtered []cache.CacheEntry
+	// Always a new slice, so that sorting never reorders Entries.
+	filtered := make([]cache.CacheEntry, 0, len(m.state.Entries))
 	for _, e := range m.state.Entries {
 		// Apply search filter
 		if m.state.SearchQuery != "" && !matchSearch(m.state.SearchQuery, e.Name) {
@@ -1493,16 +1481,17 @@ func (m *Model) filterEntries() {
 		}
 		filtered = append(filtered, e)
 	}
-	if m.state.SearchQuery == "" && m.state.FilterType == FilterAll {
-		m.state.FilteredItems = m.state.Entries
-	} else {
-		m.state.FilteredItems = filtered
+	m.state.FilteredItems = filtered
+	if m.state.SearchQuery != "" || m.state.FilterType != FilterAll {
 		m.state.ScrollOffset = 0 // Reset scroll to top when filtering
 	}
 
 	// Apply sorting
-	m.sortEntries()
-	m.buildTree()
+	m.sortFilteredItems()
+	if m.state.Mode != ViewModeList {
+		// Switching from the list to the tree builds it on demand.
+		m.buildTree()
+	}
 	if selectedName != "" {
 		if m.state.Mode == ViewModeTree {
 			for i, n := range m.state.TreeNodes {
@@ -1533,45 +1522,33 @@ func (m *Model) filterEntries() {
 
 // sortEntries sorts FilteredItems based on the current sort type and direction
 func (m *Model) sortEntries() {
-	if len(m.state.FilteredItems) == 0 {
-		m.buildTree()
-		return
-	}
-
-	asc := m.state.SortAscending
-
-	switch m.state.SortType {
-	case SortByName:
-		for i := 0; i < len(m.state.FilteredItems)-1; i++ {
-			for j := i + 1; j < len(m.state.FilteredItems); j++ {
-				less := m.state.FilteredItems[j].Name < m.state.FilteredItems[i].Name
-				if asc == less {
-					m.state.FilteredItems[i], m.state.FilteredItems[j] = m.state.FilteredItems[j], m.state.FilteredItems[i]
-				}
-			}
-		}
-	case SortByModified:
-		for i := 0; i < len(m.state.FilteredItems)-1; i++ {
-			for j := i + 1; j < len(m.state.FilteredItems); j++ {
-				less := m.state.FilteredItems[j].LastModifiedDate.Before(m.state.FilteredItems[i].LastModifiedDate)
-				if asc == less {
-					m.state.FilteredItems[i], m.state.FilteredItems[j] = m.state.FilteredItems[j], m.state.FilteredItems[i]
-				}
-			}
-		}
-	case SortByVersion:
-		for i := 0; i < len(m.state.FilteredItems)-1; i++ {
-			for j := i + 1; j < len(m.state.FilteredItems); j++ {
-				less := m.state.FilteredItems[j].Version < m.state.FilteredItems[i].Version
-				if asc == less {
-					m.state.FilteredItems[i], m.state.FilteredItems[j] = m.state.FilteredItems[j], m.state.FilteredItems[i]
-				}
-			}
-		}
-	}
+	m.sortFilteredItems()
 	if m.state.Mode == ViewModeTree {
+		// Tree nodes point into FilteredItems.
 		m.buildTree()
 	}
+}
+
+// sortFilteredItems orders FilteredItems. Equal modification dates and
+// versions are ordered by name, whatever the sort direction. Names are unique,
+// so the order is total and does not need a stable sort.
+func (m *Model) sortFilteredItems() {
+	var compare func(a, b cache.CacheEntry) int
+	switch m.state.SortType {
+	case SortByModified:
+		compare = func(a, b cache.CacheEntry) int { return a.LastModifiedDate.Compare(b.LastModifiedDate) }
+	case SortByVersion:
+		compare = func(a, b cache.CacheEntry) int { return cmp.Compare(a.Version, b.Version) }
+	default:
+		compare = func(a, b cache.CacheEntry) int { return strings.Compare(a.Name, b.Name) }
+	}
+	slices.SortFunc(m.state.FilteredItems, func(a, b cache.CacheEntry) int {
+		order := compare(a, b)
+		if !m.state.SortAscending {
+			order = -order
+		}
+		return cmp.Or(order, strings.Compare(a.Name, b.Name))
+	})
 }
 
 // getSortLabel returns a human-readable label for the current sort type
