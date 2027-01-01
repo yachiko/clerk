@@ -1,20 +1,49 @@
 package cli
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/cobra"
+	"github.com/yachiko/clerk/internal/aws"
 	"github.com/yachiko/clerk/internal/config"
 )
+
+// clearAWSEnv isolates a spec from the developer's AWS environment.
+func clearAWSEnv() {
+	for _, entry := range os.Environ() {
+		if key, _, _ := strings.Cut(entry, "="); strings.HasPrefix(key, "AWS_") {
+			GinkgoT().Setenv(key, "")
+		}
+	}
+	GinkgoT().Setenv("AWS_EC2_METADATA_DISABLED", "true")
+}
+
+// writeSharedConfig points the SDK at shared files holding the given content.
+// The SDK computes its default paths at init, so changing HOME is not enough.
+func writeSharedConfig(configFile, credentialsFile string) {
+	dir := GinkgoT().TempDir()
+	GinkgoT().Setenv("HOME", dir)
+	for key, content := range map[string]string{
+		"AWS_CONFIG_FILE":             configFile,
+		"AWS_SHARED_CREDENTIALS_FILE": credentialsFile,
+	} {
+		path := filepath.Join(dir, key)
+		Expect(os.WriteFile(path, []byte(content), 0o600)).To(Succeed())
+		GinkgoT().Setenv(key, path)
+	}
+}
 
 var _ = Describe("AWS context resolution", func() {
 	var root, cmd *cobra.Command
 
 	BeforeEach(func() {
 		globalOpts = GlobalOptions{}
-		for _, key := range []string{"AWS_ACCESS_KEY_ID", "AWS_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY", "AWS_SECRET_KEY"} {
-			GinkgoT().Setenv(key, "")
-		}
+		clearAWSEnv()
 		root = &cobra.Command{Use: "clerk"}
 		root.PersistentFlags().StringVar(&globalOpts.Region, "region", "", "")
 		root.PersistentFlags().StringVar(&globalOpts.Profile, "profile", "", "")
@@ -46,24 +75,15 @@ var _ = Describe("AWS context resolution", func() {
 		Expect(opts.ProfileSet).To(BeTrue())
 	})
 
-	DescribeTable("lets environment credentials override a saved profile",
-		func(idKey, secretKey string) {
-			GinkgoT().Setenv(idKey, "AKIAEXAMPLE")
-			GinkgoT().Setenv(secretKey, "secret")
-			opts, err := resolveAWSOptions(cmd, &config.Config{Region: "us-west-2", Profile: "default"})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(opts.Region).To(Equal("us-west-2"))
-			Expect(opts.ProfileSet).To(BeFalse())
-		},
-		Entry("standard variables", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"),
-		Entry("legacy variables", "AWS_ACCESS_KEY", "AWS_SECRET_KEY"),
-	)
-
-	It("keeps a saved profile when only part of a key pair is in the environment", func() {
+	It("keeps a saved profile next to environment credentials", func() {
 		GinkgoT().Setenv("AWS_ACCESS_KEY_ID", "AKIAEXAMPLE")
-		opts, err := resolveAWSOptions(cmd, &config.Config{Profile: "default"})
+		GinkgoT().Setenv("AWS_SECRET_ACCESS_KEY", "secret")
+		opts, err := resolveAWSOptions(cmd, &config.Config{Region: "us-west-2", Profile: "default"})
 		Expect(err).NotTo(HaveOccurred())
+		Expect(opts.Region).To(Equal("us-west-2"))
+		Expect(opts.Profile).To(Equal("default"))
 		Expect(opts.ProfileSet).To(BeTrue())
+		Expect(opts.PreferEnvCredentials).To(BeTrue())
 	})
 
 	It("lets an explicit --profile override environment credentials", func() {
@@ -74,5 +94,94 @@ var _ = Describe("AWS context resolution", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(opts.Profile).To(Equal("production"))
 		Expect(opts.ProfileSet).To(BeTrue())
+		Expect(opts.PreferEnvCredentials).To(BeFalse())
+	})
+
+	Describe("loaded SDK configuration", func() {
+		const (
+			defaultRegion = "[default]\nregion = us-east-1\n"
+			workRegion    = "[profile work]\nregion = eu-central-1\n"
+			otherRegion   = "[profile other]\nregion = ap-south-1\n"
+			profileKeys   = "[work]\naws_access_key_id = WORKKEY\naws_secret_access_key = worksecret\n" +
+				"[other]\naws_access_key_id = OTHERKEY\naws_secret_access_key = othersecret\n"
+		)
+		envCredentials := map[string]string{
+			"AWS_ACCESS_KEY_ID": "ENVKEY", "AWS_SECRET_ACCESS_KEY": "envsecret", "AWS_SESSION_TOKEN": "envtoken",
+		}
+
+		type contextCase struct {
+			sharedConfig string
+			saved        config.Config
+			flags        map[string]string
+			env          []map[string]string
+			key          string
+			token        string
+			region       string
+		}
+
+		DescribeTable("resolves credentials and region", func(tc contextCase) {
+			writeSharedConfig(tc.sharedConfig, profileKeys)
+			for _, vars := range tc.env {
+				for key, value := range vars {
+					GinkgoT().Setenv(key, value)
+				}
+			}
+			for name, value := range tc.flags {
+				Expect(root.PersistentFlags().Set(name, value)).To(Succeed())
+			}
+
+			opts, err := resolveAWSOptions(cmd, &tc.saved)
+			Expect(err).NotTo(HaveOccurred())
+			cfg, err := aws.LoadConfig(context.Background(), opts)
+			Expect(err).NotTo(HaveOccurred())
+			credentials, err := cfg.Credentials.Retrieve(context.Background())
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(credentials.AccessKeyID).To(Equal(tc.key))
+			Expect(credentials.SessionToken).To(Equal(tc.token))
+			Expect(cfg.Region).To(Equal(tc.region))
+		},
+			Entry("saved profile without environment credentials", contextCase{
+				sharedConfig: defaultRegion + workRegion,
+				saved:        config.Config{Profile: "work"},
+				key:          "WORKKEY", region: "eu-central-1",
+			}),
+			Entry("saved profile with environment credentials", contextCase{
+				sharedConfig: defaultRegion + workRegion,
+				saved:        config.Config{Profile: "work"},
+				env:          []map[string]string{envCredentials},
+				key:          "ENVKEY", token: "envtoken", region: "eu-central-1",
+			}),
+			Entry("saved profile with legacy environment credentials", contextCase{
+				sharedConfig: defaultRegion + workRegion,
+				saved:        config.Config{Profile: "work"},
+				env:          []map[string]string{{"AWS_ACCESS_KEY": "LEGACYKEY", "AWS_SECRET_KEY": "legacysecret"}},
+				key:          "LEGACYKEY", region: "eu-central-1",
+			}),
+			Entry("saved profile with only part of a key pair in the environment", contextCase{
+				sharedConfig: defaultRegion + workRegion,
+				saved:        config.Config{Profile: "work"},
+				env:          []map[string]string{{"AWS_ACCESS_KEY_ID": "ENVKEY"}},
+				key:          "WORKKEY", region: "eu-central-1",
+			}),
+			Entry("saved profile as the only region source with environment credentials", contextCase{
+				sharedConfig: workRegion,
+				saved:        config.Config{Profile: "work"},
+				env:          []map[string]string{envCredentials},
+				key:          "ENVKEY", token: "envtoken", region: "eu-central-1",
+			}),
+			Entry("--profile with environment credentials", contextCase{
+				sharedConfig: defaultRegion + workRegion + otherRegion,
+				saved:        config.Config{Profile: "work"},
+				flags:        map[string]string{"profile": "other"},
+				env:          []map[string]string{envCredentials},
+				key:          "OTHERKEY", region: "ap-south-1",
+			}),
+			Entry("AWS_PROFILE with environment credentials and no saved profile", contextCase{
+				sharedConfig: defaultRegion + workRegion,
+				env:          []map[string]string{envCredentials, {"AWS_PROFILE": "work"}},
+				key:          "ENVKEY", token: "envtoken", region: "eu-central-1",
+			}),
+		)
 	})
 })
