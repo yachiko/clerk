@@ -79,7 +79,9 @@ type State struct {
 	DescribeParamName     string // Track parameter name for lazy loading
 	DescribeGeneration    uint64 // Invalidates results from an earlier detail request.
 	DescribeLoading       bool
-	DescribeValue         string
+	DescribeValue         string // Plaintext of the selected version; only meaningful when DescribeValueLoaded.
+	DescribeValueLoaded   bool   // Whether DescribeValue holds the selected version's plaintext.
+	DescribeValueLoading  bool   // Whether a fetch of the selected version's value is in flight.
 	DescribeBinary        bool
 	DescribeMasked        bool
 	DescribeHistory       []HistoryEntry

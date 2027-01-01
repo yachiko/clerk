@@ -176,7 +176,8 @@ type clearStatusMsg struct{}
 type describeLoadedMsg struct {
 	name       string
 	generation uint64
-	value      string
+	value      string // plaintext, or empty when loaded is false
+	loaded     bool
 	binary     bool
 	history    []HistoryEntry
 }
@@ -185,6 +186,12 @@ type versionValuesLoadedMsg struct {
 	name       string
 	generation uint64
 	versions   map[int64]string // version -> value mapping
+	err        error            // first failure; versions may still hold earlier results
+}
+
+// copyValueReadyMsg carries a plaintext value fetched only to be copied.
+type copyValueReadyMsg struct {
+	value string
 }
 
 type editCompleteMsg struct {
@@ -491,10 +498,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.state.DescribeValue = msg.value
+		m.state.DescribeValueLoaded = msg.loaded
 		m.state.DescribeBinary = msg.binary
 		m.state.DescribeHistory = msg.history
 		m.state.HistoryIndex = 0
 		m.state.DescribeLoading = false
+		if !m.state.DescribeMasked && !msg.loaded {
+			// The value was unmasked while the metadata was still loading.
+			return m.updateSelectedVersion()
+		}
 		return m, nil
 
 	case versionValuesLoadedMsg:
@@ -508,11 +520,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.state.DescribeHistory[i].ValueLoaded = true
 			}
 		}
-		// Update current displayed value if it was loaded
-		if m.state.HistoryIndex < len(m.state.DescribeHistory) {
-			m.state.DescribeValue = m.state.DescribeHistory[m.state.HistoryIndex].Value
+		m.syncDescribeValue()
+		if msg.err != nil {
+			m.state.DescribeValueLoading = false
+			return m, func() tea.Msg { return errorMsg("Failed to load version value: " + msg.err.Error()) }
 		}
 		return m, nil
+
+	case copyValueReadyMsg:
+		return m, m.copyValue(msg.value)
 
 	case editCompleteMsg:
 		if msg.err != nil {
@@ -537,6 +553,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.state.Mode == ViewModeDescribe && m.state.DescribeParamName == msg.name {
 			m.state.DescribeValue = msg.newValue
+			m.state.DescribeValueLoaded = true
+			m.state.DescribeValueLoading = false
 			m.state.DescribeLoading = false
 			found := false
 			for i := range m.state.DescribeHistory {
@@ -762,11 +780,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		// Update displayed value to match current selection
-		if m.state.HistoryIndex >= 0 && m.state.HistoryIndex < len(m.state.DescribeHistory) {
-			if m.state.DescribeHistory[m.state.HistoryIndex].ValueLoaded {
-				m.state.DescribeValue = m.state.DescribeHistory[m.state.HistoryIndex].Value
-			}
-		}
+		m.syncDescribeValue()
 
 		return m, tea.Tick(2*time.Second, func(t time.Time) tea.Msg {
 			return clearStatusMsg{}
@@ -794,6 +808,8 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.state.Mode == ViewModeDescribe {
 			m.state.DescribeGeneration++
 			m.state.DescribeValue = ""
+			m.state.DescribeValueLoaded = false
+			m.state.DescribeValueLoading = false
 			m.state.DescribeBinary = false
 			m.state.DescribeHistory = nil
 			m.state.DescribeEntry = nil
@@ -967,6 +983,8 @@ func (m Model) handleBrowseKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.state.DescribeParamName = paramName
 			m.state.DescribeLoading = true
 			m.state.DescribeValue = ""
+			m.state.DescribeValueLoaded = false
+			m.state.DescribeValueLoading = false
 			m.state.DescribeBinary = false
 			m.state.DescribeHistory = nil
 			m.state.HistoryIndex = 0
@@ -1079,6 +1097,8 @@ func (m Model) handleDescribeKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.state.DescribeLoading = false
 		m.state.DescribeParamName = ""
 		m.state.DescribeValue = ""
+		m.state.DescribeValueLoaded = false
+		m.state.DescribeValueLoading = false
 		m.state.DescribeHistory = nil
 		m.state.DescribeEntry = nil
 		m.state.Mode = m.state.PreviousMode
@@ -1091,7 +1111,7 @@ func (m Model) handleDescribeKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "x":
 		// Toggle masked/unmasked
 		m.state.DescribeMasked = !m.state.DescribeMasked
-		if !m.state.DescribeMasked && m.state.DescribeValue == "" {
+		if !m.state.DescribeMasked && !m.state.DescribeValueLoaded {
 			return m.updateSelectedVersion()
 		}
 		return m, nil
@@ -1107,10 +1127,13 @@ func (m Model) handleDescribeKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.state.DescribeBinary {
 			return m, func() tea.Msg { return errorMsg("SecretBinary values cannot be copied") }
 		}
-		if !m.state.DescribeLoading && m.state.DescribeValue != "" {
+		if m.state.DescribeLoading {
+			return m, nil
+		}
+		if m.state.DescribeValueLoaded {
 			return m, m.copyValue(m.state.DescribeValue)
 		}
-		return m, nil
+		return m, m.fetchSelectedForCopy()
 
 	case "C":
 		// Copy parameter name/path
@@ -1290,6 +1313,21 @@ func (m Model) handleDescribeKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// syncDescribeValue mirrors the selected history entry into the displayed
+// value. Values that have not been decrypted are never exposed.
+func (m *Model) syncDescribeValue() {
+	if m.state.HistoryIndex < 0 || m.state.HistoryIndex >= len(m.state.DescribeHistory) {
+		return
+	}
+	entry := m.state.DescribeHistory[m.state.HistoryIndex]
+	m.state.DescribeValueLoaded = entry.ValueLoaded
+	m.state.DescribeValue = ""
+	if entry.ValueLoaded {
+		m.state.DescribeValue = entry.Value
+		m.state.DescribeValueLoading = false
+	}
+}
+
 // updateSelectedVersion updates the displayed value and triggers lazy loading if needed
 func (m Model) updateSelectedVersion() (tea.Model, tea.Cmd) {
 	if m.state.HistoryIndex < 0 || m.state.HistoryIndex >= len(m.state.DescribeHistory) {
@@ -1310,14 +1348,13 @@ func (m Model) updateSelectedVersion() (tea.Model, tea.Cmd) {
 	// Reset value scroll when changing versions
 	m.state.ValueScrollOffset = 0
 
+	m.syncDescribeValue()
 	if entry.ValueLoaded {
-		// Value already loaded, just update display
-		m.state.DescribeValue = entry.Value
 		return m, nil
 	}
 
 	// Value not loaded, show loading message and trigger fetch
-	m.state.DescribeValue = "Loading..."
+	m.state.DescribeValueLoading = true
 
 	// Determine which versions need to be loaded
 	batchSize := m.config.DescribeVersionBatchSize
@@ -1624,7 +1661,8 @@ func (m Model) loadDescribe(name string, generation uint64) tea.Cmd {
 		}
 
 		// Values are explicitly requested only for the current version. History
-		// begins as metadata, so ciphertext can never be displayed as plaintext.
+		// begins as metadata, and an undecrypted value is dropped, so ciphertext
+		// can never be displayed as plaintext.
 		decrypt := m.config != nil && m.config.DecryptByDefault
 		param, err := m.client.GetParameter(ctx, name, decrypt)
 		if err != nil {
@@ -1638,15 +1676,17 @@ func (m Model) loadDescribe(name string, generation uint64) tea.Cmd {
 			return errorMsg("Failed to load parameter: " + err.Error())
 		}
 
+		loaded := decrypt || param.Type == "String" || param.Type == "StringList"
+		value := ""
+		if loaded {
+			value = param.Value
+		}
+
 		var historyEntries []HistoryEntry
 
 		allVersions, err := m.client.GetParameterHistory(ctx, name, 50, false)
-		if err != nil {
-			value := ""
-			if decrypt {
-				value = param.Value
-			}
-			return describeLoadedMsg{name: name, generation: generation, value: value, binary: param.Binary, history: []HistoryEntry{{Version: param.Version, Value: value, Modified: param.LastModifiedDate.Format(time.RFC3339), ValueLoaded: decrypt}}}
+		if err != nil || len(allVersions) == 0 {
+			return describeLoadedMsg{name: name, generation: generation, value: value, loaded: loaded, binary: param.Binary, history: []HistoryEntry{{Version: param.Version, Value: value, Modified: param.LastModifiedDate.Format(time.RFC3339), ValueLoaded: loaded}}}
 		}
 		for _, h := range allVersions {
 			historyEntries = append(historyEntries, HistoryEntry{Version: h.Version, Modified: h.LastModifiedDate.Format(time.RFC3339), Labels: h.Labels})
@@ -1656,13 +1696,14 @@ func (m Model) loadDescribe(name string, generation uint64) tea.Cmd {
 		// version loaded; service ordering is normalized below.
 		sort.Slice(historyEntries, func(i, j int) bool { return historyEntries[i].Version > historyEntries[j].Version })
 		for i := range historyEntries {
-			if decrypt && historyEntries[i].Version == param.Version {
-				historyEntries[i].Value, historyEntries[i].ValueLoaded = param.Value, true
+			if loaded && historyEntries[i].Version == param.Version {
+				historyEntries[i].Value, historyEntries[i].ValueLoaded = value, true
 				break
 			}
 		}
+		// A version written between the two reads is selected but not loaded.
 		return describeLoadedMsg{name: name, generation: generation,
-			value: param.Value, binary: param.Binary,
+			value: historyEntries[0].Value, loaded: historyEntries[0].ValueLoaded, binary: param.Binary,
 			history: historyEntries,
 		}
 	}
@@ -1695,6 +1736,37 @@ func (m Model) copySecret(name string) tea.Cmd {
 		}
 
 		return statusMsg(msg)
+	}
+}
+
+// getVersionPlaintext reads the decrypted value of one version. Secrets Manager
+// has no numbered versions, so its current value is read instead.
+func (m Model) getVersionPlaintext(ctx context.Context, name string, version int64) (*aws.Parameter, error) {
+	if m.client.GetBackend() == "secretsmanager" {
+		return m.client.GetParameter(ctx, name, true)
+	}
+	return m.client.GetParameterByVersion(ctx, name, version, true)
+}
+
+// fetchSelectedForCopy decrypts the selected version so it can be copied
+// without revealing it in the view.
+func (m Model) fetchSelectedForCopy() tea.Cmd {
+	if m.state.HistoryIndex < 0 || m.state.HistoryIndex >= len(m.state.DescribeHistory) {
+		return nil
+	}
+	name, version := m.state.DescribeParamName, m.state.DescribeHistory[m.state.HistoryIndex].Version
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		param, err := m.getVersionPlaintext(ctx, name, version)
+		if err != nil {
+			return errorMsg("Failed to get secret: " + err.Error())
+		}
+		if param.Binary {
+			return errorMsg("SecretBinary values cannot be copied")
+		}
+		return copyValueReadyMsg{value: param.Value}
 	}
 }
 
@@ -1869,9 +1941,9 @@ func (m Model) loadVersionValues(paramName string, versions []int64) tea.Cmd {
 
 		versionMap := make(map[int64]string)
 		for _, version := range versions {
-			param, err := m.client.GetParameterByVersion(ctx, paramName, version, true)
+			param, err := m.getVersionPlaintext(ctx, paramName, version)
 			if err != nil {
-				return errorMsg("Failed to load version value: " + err.Error())
+				return versionValuesLoadedMsg{name: paramName, generation: generation, versions: versionMap, err: err}
 			}
 			versionMap[version] = param.Value
 		}
