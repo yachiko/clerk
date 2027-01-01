@@ -224,7 +224,7 @@ func (m Model) renderBrowseView() string {
 	if rowCount == 0 {
 		lines = append(lines, dimStyle.Render("    No parameters found"))
 		// Pad with empty lines to fill space
-		for i := len(lines); i < m.state.Height-2; i++ {
+		for i := len(lines); i < m.state.Height-3; i++ {
 			lines = append(lines, "")
 		}
 	} else {
@@ -247,7 +247,7 @@ func (m Model) renderBrowseView() string {
 		lines = append(lines, itemLines...)
 
 		// Pad with empty lines to fill space
-		for len(lines) < m.state.Height-2 {
+		for len(lines) < m.state.Height-3 {
 			lines = append(lines, "")
 		}
 	}
@@ -494,8 +494,9 @@ func (m Model) renderDescribeView() string {
 	panels := lipgloss.JoinHorizontal(lipgloss.Top, leftPanel, rightPanel)
 	output = append(output, panels)
 
-	// Calculate how many lines we have so far to properly pad
-	linesUsed := 1 + 1 + strings.Count(box, "\n") + 1 + 1 + strings.Count(panels, "\n") + 1 + 1 + 1
+	// Besides the box and the panels there are six lines: title, blank, two
+	// separators, status and help.
+	linesUsed := lipgloss.Height(box) + lipgloss.Height(panels) + 6
 	// Pad to fill space (similar to browse view)
 	for linesUsed < m.state.Height {
 		output = append(output, "")
