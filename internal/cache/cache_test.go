@@ -167,32 +167,6 @@ var _ = Describe("cache.Manager", func() {
 		)
 	})
 
-	Describe("SearchByTag", func() {
-		BeforeEach(func() {
-			mgr.data.Entries = []CacheEntry{
-				{Name: "/a", Tags: map[string]string{"env": "prod", "team": "be"}},
-				{Name: "/b", Tags: map[string]string{"env": "dev"}},
-				{Name: "/c", Tags: map[string]string{"team": "fe"}},
-			}
-		})
-
-		It("matches any entry with the tag key when value is empty", func() {
-			Expect(mgr.SearchByTag("env", "")).To(HaveLen(2))
-		})
-
-		It("matches the exact value when provided", func() {
-			Expect(mgr.SearchByTag("env", "prod")).To(HaveLen(1))
-		})
-
-		It("returns nothing for a non-matching value", func() {
-			Expect(mgr.SearchByTag("env", "missing")).To(BeEmpty())
-		})
-
-		It("returns nothing for a non-existent tag key", func() {
-			Expect(mgr.SearchByTag("nope", "")).To(BeEmpty())
-		})
-	})
-
 	Describe("Sort", func() {
 		var (
 			now     time.Time
@@ -349,25 +323,4 @@ var _ = Describe("cache.Manager", func() {
 			Expect(fresh.GetAll()).To(BeEmpty())
 		})
 	})
-})
-
-var _ = Describe("matchGlob", func() {
-	DescribeTable("classifies pattern/name pairs",
-		func(pattern, name string, want bool) {
-			Expect(matchGlob(pattern, name)).To(Equal(want))
-		},
-		Entry("empty pattern matches anything", "", "/anything", true),
-		Entry("'*' matches anything", "*", "/anything", true),
-		Entry("'/*' matches anything", "/*", "/anything", true),
-		Entry("'/prod/*' matches a /prod child", "/prod/*", "/prod/x", true),
-		Entry("'/prod/*' matches the bare '/prod'", "/prod/*", "/prod", true),
-		Entry("'/prod/*' does not match a /dev child", "/prod/*", "/dev/x", false),
-		Entry("'*pass*' contains-matches", "*pass*", "/db/password", true),
-		Entry("'*pass*' rejects when substring is absent", "*pass*", "/api/key", false),
-		Entry("'/prod*' prefix-matches", "/prod*", "/prod/x", true),
-		Entry("'*key' suffix-matches", "*key", "/api/key", true),
-		Entry("'*key' rejects when suffix doesn't match", "*key", "/api/secret", false),
-		Entry("plain string is exact", "plain", "/no-plain", false),
-		Entry("plain string exact match", "plain", "plain", true),
-	)
 })

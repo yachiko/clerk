@@ -33,7 +33,6 @@ var _ = Describe("DefaultConfig", func() {
 		Expect(cfg.ParallelFetches).To(Equal(10))
 		Expect(cfg.DescribePageSize).To(Equal(int32(50)))
 		Expect(cfg.DescribeMaxItems).To(Equal(int32(0)), "0 = unlimited")
-		Expect(cfg.DescribeVersionBatchSize).To(Equal(10))
 	})
 
 	It("enables search-slash prefix and requires explicit value reveal", func() {

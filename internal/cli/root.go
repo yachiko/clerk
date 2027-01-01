@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/spf13/cobra"
 )
@@ -60,12 +59,4 @@ func newVersionCommand(version, commit, buildTime string) *cobra.Command {
 			fmt.Printf("built: %s\n", buildTime)
 		},
 	}
-}
-
-// Exit terminates the program with the given exit code and optional message
-func Exit(code int, msg string) {
-	if msg != "" {
-		fmt.Fprintf(os.Stderr, "%s\n", msg)
-	}
-	os.Exit(code)
 }

@@ -36,23 +36,6 @@ func DefaultIntegrationConfig() *IntegrationTestConfig {
 	}
 }
 
-// SkipIfNoMoto is the entry point for every integration test: it short-circuits
-// the test if the moto endpoint isn't reachable.
-// skippableT extends our minimal T with Skipf, used only by SkipIfNoMoto.
-type skippableT interface {
-	T
-	Skipf(format string, args ...any)
-}
-
-// SkipIfNoMoto short-circuits the test if the moto endpoint isn't reachable.
-func SkipIfNoMoto(t skippableT) {
-	t.Helper()
-	cfg := DefaultIntegrationConfig()
-	if !IsMotoAvailable(cfg.MotoEndpoint) {
-		t.Skipf("moto server not reachable at %s — start it with `moto_server -p 5000` or `make moto-start`", cfg.MotoEndpoint)
-	}
-}
-
 // IsMotoAvailable returns true if moto is responding at the given endpoint.
 func IsMotoAvailable(endpoint string) bool {
 	client := &http.Client{Timeout: 2 * time.Second}
@@ -62,18 +45,6 @@ func IsMotoAvailable(endpoint string) bool {
 	}
 	_ = resp.Body.Close()
 	return resp.StatusCode == http.StatusOK
-}
-
-// WaitForMoto blocks until moto becomes reachable or timeout elapses.
-func WaitForMoto(endpoint string, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if IsMotoAvailable(endpoint) {
-			return nil
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	return fmt.Errorf("moto server not available at %s after %v", endpoint, timeout)
 }
 
 // ResetMoto wipes all moto state so each test starts from a clean slate.
@@ -92,14 +63,6 @@ func ResetMoto(endpoint string) error {
 		return fmt.Errorf("moto reset returned status %d", resp.StatusCode)
 	}
 	return nil
-}
-
-// RunClerk executes the clerk binary with the given args, routed at the moto
-// endpoint, with an isolated HOME so cache/config writes don't escape the test.
-//
-// Returns (stdout, stderr, err). exit-code-non-zero shows up as err.
-func RunClerk(ctx context.Context, cfg *IntegrationTestConfig, args ...string) (string, string, error) {
-	return RunClerkInHome(ctx, cfg, "", args...)
 }
 
 // RunClerkInHome is like RunClerk but lets the caller pin HOME to a specific

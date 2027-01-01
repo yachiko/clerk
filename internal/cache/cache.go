@@ -219,17 +219,7 @@ func (m *Manager) Search(pattern string) []CacheEntry {
 	}
 	return out
 }
-func (m *Manager) SearchByTag(key, value string) []CacheEntry {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	var out []CacheEntry
-	for _, e := range m.data.Entries {
-		if v, ok := e.Tags[key]; ok && (value == "" || v == value) {
-			out = append(out, cloneEntry(e))
-		}
-	}
-	return out
-}
+
 func (m *Manager) Get(name string) (*CacheEntry, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -552,8 +542,4 @@ func (m *Manager) Sort(es []CacheEntry, by string) []CacheEntry {
 		sort.Slice(out, func(i, j int) bool { return out[i].LastModifiedDate.After(out[j].LastModifiedDate) })
 	}
 	return out
-}
-func matchGlob(pattern, name string) bool {
-	ok, err := parammatch.Match(pattern, name)
-	return err == nil && ok
 }

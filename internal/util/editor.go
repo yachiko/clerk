@@ -75,24 +75,6 @@ func NewEditor(config EditorConfig) *Editor {
 	return &Editor{config: config}
 }
 
-// Edit opens content in an external editor and returns the modified content
-func (e *Editor) Edit(content string, extension string) (string, error) {
-	session, err := e.Prepare(content, extension)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = session.Close() }()
-	if err := session.Command().Run(); err != nil {
-		return "", fmt.Errorf("failed to open editor: %w", err)
-	}
-	modified, err := session.Read()
-	if err != nil {
-		return "", fmt.Errorf("failed to read modified content: %w", err)
-	}
-
-	return modified, nil
-}
-
 // createSecureTempFile creates a temp file with restricted permissions
 func (e *Editor) createSecureTempFile(content string, extension string) (string, error) {
 	tempDir := e.config.TempDir
@@ -320,14 +302,4 @@ func parseEditorCommand(command string) ([]string, error) {
 		return nil, fmt.Errorf("empty editor command")
 	}
 	return args, nil
-}
-
-// GetEditorName returns the name of the editor that will be used
-func (e *Editor) GetEditorName() string {
-	editor := e.getEditor()
-	if editor == "" {
-		return "none"
-	}
-	parts := strings.Fields(editor)
-	return filepath.Base(parts[0])
 }

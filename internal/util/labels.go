@@ -6,10 +6,7 @@ import (
 	"strings"
 )
 
-const (
-	MaxLabelLength      = 100
-	MaxLabelsPerVersion = 10
-)
+const MaxLabelLength = 100
 
 var (
 	// labelRegex matches valid label characters: a-zA-Z0-9_.-
@@ -35,26 +32,6 @@ func ValidateLabel(label string) error {
 
 	if !labelRegex.MatchString(label) {
 		return fmt.Errorf("label contains invalid characters (allowed: a-zA-Z0-9_.-)")
-	}
-
-	return nil
-}
-
-// ValidateLabels validates a slice of labels
-func ValidateLabels(labels []string) error {
-	if len(labels) > MaxLabelsPerVersion {
-		return fmt.Errorf("cannot add more than %d labels per version", MaxLabelsPerVersion)
-	}
-
-	seen := make(map[string]bool)
-	for _, label := range labels {
-		if err := ValidateLabel(label); err != nil {
-			return err
-		}
-		if seen[label] {
-			return fmt.Errorf("duplicate label: %s", label)
-		}
-		seen[label] = true
 	}
 
 	return nil

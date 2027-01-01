@@ -4,7 +4,6 @@ package parammatch
 
 import (
 	"fmt"
-	"path"
 	"strings"
 )
 
@@ -47,21 +46,4 @@ func glob(pattern, name string) bool {
 	}
 	last := parts[len(parts)-1]
 	return last == "" || strings.HasSuffix(name[pos:], last)
-}
-
-// BasePath returns the longest complete hierarchy prefix safe for a
-// GetParametersByPath request. Callers still must locally Match every result.
-func BasePath(pattern string) string {
-	if strings.Contains(pattern, "*") {
-		return "/"
-	}
-	if pattern == "" || pattern == "/" {
-		return "/"
-	}
-	if strings.HasPrefix(pattern, "/") {
-		// Exact names are not a hierarchy request. The caller should use
-		// DescribeParameters in that case, so / is the safe broad fallback.
-		return path.Dir(pattern)
-	}
-	return "/"
 }

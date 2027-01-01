@@ -31,28 +31,6 @@ var _ = Describe("ValidateLabel", func() {
 	)
 })
 
-var _ = Describe("ValidateLabels", func() {
-	It("accepts a unique, valid set", func() {
-		Expect(ValidateLabels([]string{"prod", "stable"})).To(Succeed())
-	})
-
-	It("rejects duplicates", func() {
-		Expect(ValidateLabels([]string{"prod", "prod"})).To(MatchError(ContainSubstring("duplicate")))
-	})
-
-	It("rejects sets larger than the per-version cap", func() {
-		tooMany := make([]string, MaxLabelsPerVersion+1)
-		for i := range tooMany {
-			tooMany[i] = "label" + string(rune('a'+i))
-		}
-		Expect(ValidateLabels(tooMany)).To(MatchError(ContainSubstring("more than")))
-	})
-
-	It("surfaces inner label errors", func() {
-		Expect(ValidateLabels([]string{"ok", "aws:bad"})).To(MatchError(ContainSubstring("reserved prefix")))
-	})
-})
-
 var _ = Describe("SuggestLabels", func() {
 	It("returns a non-empty list including common environment names", func() {
 		got := SuggestLabels()

@@ -189,20 +189,6 @@ var _ = Describe("matchPath", func() {
 	)
 })
 
-var _ = Describe("extractBasePath", func() {
-	DescribeTable("extracts the base prefix from a glob pattern",
-		func(pattern, want string) {
-			Expect(extractBasePath(pattern)).To(Equal(want))
-		},
-		Entry("/prod/* → /prod", "/prod/*", "/prod"),
-		Entry("/prod/db/* → /prod/db", "/prod/db/*", "/prod/db"),
-		Entry("/prod (no glob) → /prod", "/prod", "/prod"),
-		Entry("exact path passes through", "/exact/path", "/exact/path"),
-		Entry("'*' at index 0 short-circuits → pattern returned as-is", "*", "*"),
-		Entry("/* trims to /", "/*", "/"),
-	)
-})
-
 var _ = Describe("isValidParamType", func() {
 	DescribeTable("classifies SSM parameter types",
 		func(input string, want bool) {

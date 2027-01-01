@@ -106,7 +106,6 @@ var _ = Describe("Manager", func() {
 			Entry("decrypt_by_default=false", "decrypt_by_default", "false", "false"),
 			Entry("describe_page_size", "describe_page_size", "25", "25"),
 			Entry("describe_max_items unlimited", "describe_max_items", "0", "0"),
-			Entry("describe_version_batch_size", "describe_version_batch_size", "5", "5"),
 			Entry("sort alias modified", "default_sort", "modified", "modified"),
 		)
 
@@ -123,7 +122,6 @@ var _ = Describe("Manager", func() {
 			Entry("parallel_fetches = 0", "parallel_fetches", "0", "between 1 and 50"),
 			Entry("describe_page_size = 0", "describe_page_size", "0", "between 1 and 50"),
 			Entry("describe_max_items negative", "describe_max_items", "-1", "must be >= 0"),
-			Entry("describe_version_batch_size = 0", "describe_version_batch_size", "0", "must be >= 1"),
 			Entry("unknown key", "blarg", "x", "unknown configuration key"),
 		)
 	})
@@ -138,7 +136,7 @@ var _ = Describe("Manager", func() {
 
 		It("includes the headline settable keys", func() {
 			keys := mgr.ListKeys()
-			Expect(keys).To(ContainElements("region", "default_type", "describe_version_batch_size"))
+			Expect(keys).To(ContainElements("region", "default_type", "describe_max_items"))
 		})
 	})
 
@@ -154,6 +152,19 @@ var _ = Describe("Manager", func() {
 			data, err := os.ReadFile(path)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(data)).To(ContainSubstring(`"cache_ttl": "3h0m0s"`))
+		})
+
+		It("ignores the removed describe_version_batch_size key and drops it on save", func() {
+			path := filepath.Join(home, ".clerk", "config.json")
+			Expect(os.MkdirAll(filepath.Dir(path), 0700)).To(Succeed())
+			Expect(os.WriteFile(path, []byte(`{"region":"eu-west-1","describe_version_batch_size":25}`), 0600)).To(Succeed())
+			loaded, err := NewManager()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(loaded.Get().Region).To(Equal("eu-west-1"))
+			Expect(loaded.Save()).To(Succeed())
+			data, err := os.ReadFile(path)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(data)).NotTo(ContainSubstring("describe_version_batch_size"))
 		})
 
 		It("accepts legacy numeric duration files and rejects invalid runtime bounds", func() {

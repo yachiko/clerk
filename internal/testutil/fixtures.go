@@ -83,9 +83,6 @@ func NewFixtureGenerator(cfg *FixtureConfig) (*FixtureGenerator, error) {
 	}, nil
 }
 
-// Client exposes the underlying SSM client for advanced setup/verification.
-func (g *FixtureGenerator) Client() *ssm.Client { return g.client }
-
 // GenerateParameters creates NumParameters random parameters in moto using
 // bounded concurrency. Returns the list of names actually created.
 func (g *FixtureGenerator) GenerateParameters(ctx context.Context) ([]string, error) {

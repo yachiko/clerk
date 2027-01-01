@@ -10,40 +10,38 @@ import (
 
 // Config represents the application configuration
 type Config struct {
-	Region                   string        `json:"region"`
-	Profile                  string        `json:"profile"`
-	CacheTTL                 time.Duration `json:"cache_ttl"`
-	ClipboardTimeout         time.Duration `json:"clipboard_timeout"`
-	DefaultType              string        `json:"default_type"`
-	DefaultSort              string        `json:"default_sort"`
-	ParallelFetches          int           `json:"parallel_fetches"`
-	SearchSlashPrefix        bool          `json:"search_slash_prefix"`
-	DescribePageSize         int32         `json:"describe_page_size"`
-	DescribeMaxItems         int32         `json:"describe_max_items"`
-	DescribeVersionBatchSize int           `json:"describe_version_batch_size"`
-	DecryptByDefault         bool          `json:"decrypt_by_default"`
-	BrowseAutoRefresh        bool          `json:"browse_auto_refresh"`
-	BrowseRefreshCooldown    time.Duration `json:"browse_refresh_cooldown"`
+	Region                string        `json:"region"`
+	Profile               string        `json:"profile"`
+	CacheTTL              time.Duration `json:"cache_ttl"`
+	ClipboardTimeout      time.Duration `json:"clipboard_timeout"`
+	DefaultType           string        `json:"default_type"`
+	DefaultSort           string        `json:"default_sort"`
+	ParallelFetches       int           `json:"parallel_fetches"`
+	SearchSlashPrefix     bool          `json:"search_slash_prefix"`
+	DescribePageSize      int32         `json:"describe_page_size"`
+	DescribeMaxItems      int32         `json:"describe_max_items"`
+	DecryptByDefault      bool          `json:"decrypt_by_default"`
+	BrowseAutoRefresh     bool          `json:"browse_auto_refresh"`
+	BrowseRefreshCooldown time.Duration `json:"browse_refresh_cooldown"`
 }
 
 // DefaultConfig returns a Config with default values
 func DefaultConfig() *Config {
 	return &Config{
 		// An empty region lets the AWS SDK resolve AWS_REGION and shared config.
-		Region:                   "",
-		Profile:                  "", // empty = let AWS SDK pick (honors AWS_PROFILE or "default" profile if present)
-		CacheTTL:                 3 * time.Hour,
-		ClipboardTimeout:         60 * time.Second,
-		DefaultType:              "SecureString",
-		DefaultSort:              "name",
-		ParallelFetches:          10,
-		SearchSlashPrefix:        true,
-		DescribePageSize:         50,
-		DescribeMaxItems:         0, // 0 = unlimited
-		DescribeVersionBatchSize: 10,
-		DecryptByDefault:         false,
-		BrowseAutoRefresh:        true,
-		BrowseRefreshCooldown:    5 * time.Minute,
+		Region:                "",
+		Profile:               "", // empty = let AWS SDK pick (honors AWS_PROFILE or "default" profile if present)
+		CacheTTL:              3 * time.Hour,
+		ClipboardTimeout:      60 * time.Second,
+		DefaultType:           "SecureString",
+		DefaultSort:           "name",
+		ParallelFetches:       10,
+		SearchSlashPrefix:     true,
+		DescribePageSize:      50,
+		DescribeMaxItems:      0, // 0 = unlimited
+		DecryptByDefault:      false,
+		BrowseAutoRefresh:     true,
+		BrowseRefreshCooldown: 5 * time.Minute,
 	}
 }
 
@@ -51,20 +49,19 @@ func DefaultConfig() *Config {
 // as the documented Go duration strings.
 func (c *Config) UnmarshalJSON(data []byte) error {
 	type configJSON struct {
-		Region                   string          `json:"region"`
-		Profile                  string          `json:"profile"`
-		CacheTTL                 json.RawMessage `json:"cache_ttl"`
-		ClipboardTimeout         json.RawMessage `json:"clipboard_timeout"`
-		DefaultType              string          `json:"default_type"`
-		DefaultSort              string          `json:"default_sort"`
-		ParallelFetches          int             `json:"parallel_fetches"`
-		SearchSlashPrefix        bool            `json:"search_slash_prefix"`
-		DescribePageSize         int64           `json:"describe_page_size"`
-		DescribeMaxItems         int64           `json:"describe_max_items"`
-		DescribeVersionBatchSize int             `json:"describe_version_batch_size"`
-		DecryptByDefault         bool            `json:"decrypt_by_default"`
-		BrowseAutoRefresh        bool            `json:"browse_auto_refresh"`
-		BrowseRefreshCooldown    json.RawMessage `json:"browse_refresh_cooldown"`
+		Region                string          `json:"region"`
+		Profile               string          `json:"profile"`
+		CacheTTL              json.RawMessage `json:"cache_ttl"`
+		ClipboardTimeout      json.RawMessage `json:"clipboard_timeout"`
+		DefaultType           string          `json:"default_type"`
+		DefaultSort           string          `json:"default_sort"`
+		ParallelFetches       int             `json:"parallel_fetches"`
+		SearchSlashPrefix     bool            `json:"search_slash_prefix"`
+		DescribePageSize      int64           `json:"describe_page_size"`
+		DescribeMaxItems      int64           `json:"describe_max_items"`
+		DecryptByDefault      bool            `json:"decrypt_by_default"`
+		BrowseAutoRefresh     bool            `json:"browse_auto_refresh"`
+		BrowseRefreshCooldown json.RawMessage `json:"browse_refresh_cooldown"`
 	}
 	var raw configJSON
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -120,9 +117,6 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 	if _, ok := fields["search_slash_prefix"]; ok {
 		c.SearchSlashPrefix = raw.SearchSlashPrefix
 	}
-	if _, ok := fields["describe_version_batch_size"]; ok {
-		c.DescribeVersionBatchSize = raw.DescribeVersionBatchSize
-	}
 	if raw.DescribePageSize > math.MaxInt32 || raw.DescribePageSize < math.MinInt32 {
 		return fmt.Errorf("describe_page_size is outside int32 range")
 	}
@@ -146,22 +140,21 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 
 func (c Config) MarshalJSON() ([]byte, error) {
 	type configJSON struct {
-		Region                   string `json:"region"`
-		Profile                  string `json:"profile"`
-		CacheTTL                 string `json:"cache_ttl"`
-		ClipboardTimeout         string `json:"clipboard_timeout"`
-		DefaultType              string `json:"default_type"`
-		DefaultSort              string `json:"default_sort"`
-		ParallelFetches          int    `json:"parallel_fetches"`
-		SearchSlashPrefix        bool   `json:"search_slash_prefix"`
-		DescribePageSize         int32  `json:"describe_page_size"`
-		DescribeMaxItems         int32  `json:"describe_max_items"`
-		DescribeVersionBatchSize int    `json:"describe_version_batch_size"`
-		DecryptByDefault         bool   `json:"decrypt_by_default"`
-		BrowseAutoRefresh        bool   `json:"browse_auto_refresh"`
-		BrowseRefreshCooldown    string `json:"browse_refresh_cooldown"`
+		Region                string `json:"region"`
+		Profile               string `json:"profile"`
+		CacheTTL              string `json:"cache_ttl"`
+		ClipboardTimeout      string `json:"clipboard_timeout"`
+		DefaultType           string `json:"default_type"`
+		DefaultSort           string `json:"default_sort"`
+		ParallelFetches       int    `json:"parallel_fetches"`
+		SearchSlashPrefix     bool   `json:"search_slash_prefix"`
+		DescribePageSize      int32  `json:"describe_page_size"`
+		DescribeMaxItems      int32  `json:"describe_max_items"`
+		DecryptByDefault      bool   `json:"decrypt_by_default"`
+		BrowseAutoRefresh     bool   `json:"browse_auto_refresh"`
+		BrowseRefreshCooldown string `json:"browse_refresh_cooldown"`
 	}
-	return json.Marshal(configJSON{c.Region, c.Profile, c.CacheTTL.String(), c.ClipboardTimeout.String(), c.DefaultType, c.DefaultSort, c.ParallelFetches, c.SearchSlashPrefix, c.DescribePageSize, c.DescribeMaxItems, c.DescribeVersionBatchSize, c.DecryptByDefault, c.BrowseAutoRefresh, c.BrowseRefreshCooldown.String()})
+	return json.Marshal(configJSON{c.Region, c.Profile, c.CacheTTL.String(), c.ClipboardTimeout.String(), c.DefaultType, c.DefaultSort, c.ParallelFetches, c.SearchSlashPrefix, c.DescribePageSize, c.DescribeMaxItems, c.DecryptByDefault, c.BrowseAutoRefresh, c.BrowseRefreshCooldown.String()})
 }
 
 // Validate canonicalizes values used by AWS and rejects unsafe runtime values.
@@ -184,9 +177,6 @@ func (c *Config) Validate() error {
 	}
 	if c.DescribeMaxItems < 0 {
 		return fmt.Errorf("describe_max_items must be >= 0 (0 = unlimited)")
-	}
-	if c.DescribeVersionBatchSize < 1 || c.DescribeVersionBatchSize > 50 {
-		return fmt.Errorf("describe_version_batch_size must be between 1 and 50")
 	}
 	if !isValidType(c.DefaultType) {
 		return fmt.Errorf("default_type: invalid type %q", c.DefaultType)
