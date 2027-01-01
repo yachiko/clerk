@@ -169,7 +169,8 @@ profile, while the region and other settings still come from that profile. Only
 `--profile` overrides exported credentials. With no profile selected, the
 standard AWS credential chain applies, including roles. Clerk reports an error
 if no region can be resolved. Confirm the resolved account and region before
-mutations.
+mutations; `--verbose` prints them to stderr with the caller ARN, backend, and
+credential source.
 
 Duration fields accept strings such as `3h` and legacy numeric nanoseconds;
 configuration saves use strings. Negative durations and invalid concurrency or
