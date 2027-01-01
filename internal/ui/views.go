@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -121,6 +122,33 @@ func renderHelp(pairs ...string) string {
 		parts = append(parts, helpKeyStyle.Render(key)+helpDescStyle.Render(":"+desc))
 	}
 	return strings.Join(parts, helpDescStyle.Render("  "))
+}
+
+// helpHint is an entry of a help line. Hints with a higher rank are left out
+// first on narrow terminals; rank 0 is always shown.
+type helpHint struct {
+	key, desc string
+	rank      int
+}
+
+// renderHelpLine renders the hints that fit into width columns, in the given
+// order. A non-positive width means that the terminal size is unknown.
+func renderHelpLine(width int, hints []helpHint) string {
+	for {
+		var pairs []string
+		last := 0 // the hint to leave out next
+		for i, hint := range hints {
+			pairs = append(pairs, hint.key, hint.desc)
+			if hint.rank > hints[last].rank {
+				last = i
+			}
+		}
+		line := "  " + renderHelp(pairs...)
+		if width <= 0 || lipgloss.Width(line) <= width || hints[last].rank == 0 {
+			return line
+		}
+		hints = slices.Delete(hints, last, last+1)
+	}
 }
 
 // callerLabel shortens a caller ARN to the role or user it names. Any other
@@ -311,18 +339,21 @@ func (m Model) renderBrowseView() string {
 
 	// Help line - varies by view mode
 	sortLabel := m.getSortLabel()
-	keys := []string{"↑↓", "navigate", "d", "describe", "e", "edit", "c", "copy", "m", "move", "p", "copy-to"}
+	hints := []helpHint{
+		{"↑↓", "navigate", 3}, {"d", "describe", 2}, {"e", "edit", 4},
+		{"c", "copy", 5}, {"m", "move", 10}, {"p", "copy-to", 11},
+	}
 	if m.state.Mode == ViewModeTree {
-		keys = append(keys, "space", "expand")
+		hints = append(hints, helpHint{"space", "expand", 6})
 	} else {
-		keys = append(keys, "t", "tree")
+		hints = append(hints, helpHint{"t", "tree", 6})
 	}
-	keys = append(keys, "s", "sort("+sortLabel+")", "S", "reverse")
+	hints = append(hints, helpHint{"s", "sort(" + sortLabel + ")", 8}, helpHint{"S", "reverse", 12})
 	if m.hasTypeFilter() {
-		keys = append(keys, "f", "filter")
+		hints = append(hints, helpHint{"f", "filter", 9})
 	}
-	keys = append(keys, "r", "refresh", "/", "search", "q", "quit")
-	help := "  " + renderHelp(keys...) + "  "
+	hints = append(hints, helpHint{"r", "refresh", 7}, helpHint{"/", "search", 1}, helpHint{"q", "quit", 0})
+	help := renderHelpLine(m.state.Width, hints)
 	lines = append(lines, help)
 
 	return strings.Join(lines, "\n")
@@ -554,8 +585,7 @@ func (m Model) renderDescribeView() string {
 	output = append(output, statusLine)
 
 	// Help
-	help := "  " + m.renderDescribeHelp() + "  "
-	output = append(output, help)
+	output = append(output, m.renderDescribeHelp())
 
 	view := strings.Join(output, "\n")
 
@@ -1163,14 +1193,14 @@ func renderTagInput(m Model) string {
 	return dialogStyle.Render(b.String())
 }
 
-// renderDescribeHelp returns the help text for describe view
+// renderDescribeHelp returns the help line for the describe view
 func (m Model) renderDescribeHelp() string {
-	return renderHelp(
-		"x", "mask", "c", "copy-val", "C", "copy-name", "e", "edit",
-		"tab/⇧tab", "version", "g", "latest",
-		"a", "add-label", "r", "remove-label", "m", "move-label",
-		"T", "add-tag", "D", "del-tag",
-		"↑↓", "scroll", "←→", "horiz", "w", "wrap",
-		"esc", "back", "q", "quit",
-	)
+	return renderHelpLine(m.state.Width, []helpHint{
+		{"x", "mask", 2}, {"c", "copy-val", 3}, {"C", "copy-name", 10}, {"e", "edit", 4},
+		{"tab/⇧tab", "version", 5}, {"g", "latest", 11},
+		{"a", "add-label", 7}, {"r", "remove-label", 13}, {"m", "move-label", 14},
+		{"T", "add-tag", 8}, {"D", "del-tag", 15},
+		{"↑↓", "scroll", 6}, {"←→", "horiz", 12}, {"w", "wrap", 9},
+		{"esc", "back", 1}, {"q", "quit", 0},
+	})
 }
