@@ -2211,6 +2211,9 @@ func (m Model) handleTagInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case "enter":
 		input := strings.TrimSpace(m.state.TagInput)
+		if i := m.state.TagSuggestionIndex; m.state.TagInput == "" && i >= 0 && i < len(m.state.TagSuggestions) {
+			input = m.state.TagSuggestions[i]
+		}
 		if input == "" {
 			m.state.TagError = "Input cannot be empty"
 			return m, nil
