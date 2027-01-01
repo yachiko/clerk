@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -71,5 +73,53 @@ func TestOfflineModeFollowsRefreshOutcome(t *testing.T) {
 	m = updateModel(t, m, backgroundRefreshCompleteMsg{loadFromCache: true})
 	if m.state.OfflineMode {
 		t.Error("successful refresh did not leave offline mode")
+	}
+}
+
+// runRefresh runs a background refresh to its end, like the program would, and
+// returns the model with every status shown along the way.
+func runRefresh(t *testing.T, m Model, ctx context.Context) (Model, []string) {
+	t.Helper()
+	var statuses []string
+	got, cmd := m.Update(m.doBackgroundRefresh(ctx)())
+	for cmd != nil {
+		msg := cmd()
+		got, cmd = got.Update(msg)
+		statuses = append(statuses, got.(Model).state.StatusMessage)
+		if _, done := msg.(backgroundRefreshCompleteMsg); done {
+			break
+		}
+	}
+	return got.(Model), statuses
+}
+
+func TestRefreshWithIncompleteTagsShowsInventory(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m := newFakeAWSModel(t, "ssm", func(target string, _ []byte) (int, string) {
+		if target == "AmazonSSM.DescribeParameters" {
+			var parameters []string
+			for i := range 30 {
+				parameters = append(parameters, fmt.Sprintf(`{"Name":"/new/%d","Type":"String","Version":1}`, i))
+			}
+			return 200, `{"Parameters":[` + strings.Join(parameters, ",") + `]}`
+		}
+		cancel() // the refresh runs out of time while it fetches tags
+		return 200, `{"TagList":[]}`
+	})
+	m = updateModel(t, m, entriesLoadedMsg{entries: []cache.CacheEntry{{Name: "/stale", Type: "String"}}})
+	m.state.OfflineMode = true
+
+	m, _ = runRefresh(t, m, ctx)
+	if len(m.state.Entries) != 30 || len(m.state.FilteredItems) != 30 {
+		t.Errorf("%d entries are shown, want the 30 refreshed ones", len(m.state.Entries))
+	}
+	if m.state.OfflineMode || m.state.ErrorMessage != "" {
+		t.Errorf("offline = %v, error = %q after the inventory was refreshed", m.state.OfflineMode, m.state.ErrorMessage)
+	}
+	for _, want := range []string{"30 parameters", "tags are incomplete", "next refresh"} {
+		if !strings.Contains(m.state.StatusMessage, want) {
+			t.Errorf("status %q does not mention %q", m.state.StatusMessage, want)
+		}
 	}
 }
