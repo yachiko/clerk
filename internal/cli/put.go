@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"strings"
 	"time"
@@ -198,13 +199,15 @@ func runPut(cmd *cobra.Command, args []string) error {
 	// Update cache with region and account ID
 	cacheMgr, err := cache.NewManager(cfg, client.GetRegion(), client.GetAccountID(), client.GetBackend())
 	if err == nil {
-		cacheEntry := cache.CacheEntry{
-			Name:             name,
-			Type:             paramType,
-			Version:          output.Version,
-			LastModifiedDate: time.Now(),
-			Tags:             tags,
+		var cached *cache.CacheEntry
+		if isUpdate {
+			cached, _ = cacheMgr.Get(name)
 		}
+		cacheEntry := putCacheEntry(cached, isUpdate, tags)
+		cacheEntry.Name = name
+		cacheEntry.Type = paramType
+		cacheEntry.Version = output.Version
+		cacheEntry.LastModifiedDate = time.Now()
 		_ = cacheMgr.Update(cacheEntry)
 	}
 
@@ -238,6 +241,23 @@ func runPut(cmd *cobra.Command, args []string) error {
 	}
 
 	return nil
+}
+
+// putCacheEntry returns what is known about the tags and history of a parameter
+// after a put that sent tags. A create sets exactly those tags. An update adds
+// them to the existing ones, which are known only if the parameter was cached.
+func putCacheEntry(cached *cache.CacheEntry, isUpdate bool, tags map[string]string) cache.CacheEntry {
+	if !isUpdate {
+		return cache.CacheEntry{Tags: tags, TagsComplete: true, TagsFetchedAt: time.Now()}
+	}
+	if cached == nil {
+		return cache.CacheEntry{Tags: tags}
+	}
+	entry := *cached
+	entry.Tags = make(map[string]string, len(cached.Tags)+len(tags))
+	maps.Copy(entry.Tags, cached.Tags)
+	maps.Copy(entry.Tags, tags)
+	return entry
 }
 
 // existingAction is what put does about a parameter that may already exist.

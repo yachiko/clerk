@@ -11,6 +11,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/yachiko/clerk/internal/aws"
+	"github.com/yachiko/clerk/internal/cache"
+	"github.com/yachiko/clerk/internal/config"
 )
 
 var _ = Describe("decideExisting", func() {
@@ -140,4 +142,75 @@ var _ = Describe("promptValue", func() {
 		Entry("no input", []string{}, "EOF"),
 		Entry("input ending before the repeat", []string{"s3cret"}, "EOF"),
 	)
+})
+
+var _ = Describe("put cache entry", func() {
+	const account, region = "123456789012", "us-east-1"
+	fetchedAt := time.Now().Add(-time.Hour).UTC()
+
+	// run puts /p, which exists with version 1 unless exists is false, and
+	// returns the cached entry afterwards.
+	run := func(exists bool, cached *cache.CacheEntry, args ...string) *cache.CacheEntry {
+		GinkgoHelper()
+		startFakeAWS(map[string]func(map[string]any) any{
+			"GetParameter": func(map[string]any) any {
+				if !exists {
+					return nil
+				}
+				return map[string]any{"Parameter": map[string]any{"Name": "/p", "Type": "String", "Version": 1}}
+			},
+			"PutParameter":      func(map[string]any) any { return map[string]any{"Version": 2} },
+			"AddTagsToResource": func(map[string]any) any { return map[string]any{} },
+		})
+		open := func() *cache.Manager {
+			manager, err := cache.NewManager(&config.Config{CacheTTL: time.Hour}, region, account)
+			Expect(err).NotTo(HaveOccurred())
+			return manager
+		}
+		if cached != nil {
+			Expect(open().Update(*cached)).To(Succeed())
+		}
+		captureStdout(func() {
+			Expect(runClerk(append([]string{"put", "/p", "v", "--type", "String", "--overwrite"}, args...)...)).To(Succeed())
+		})
+		entry, ok := open().Get("/p")
+		Expect(ok).To(BeTrue())
+		Expect(entry.Version).To(Equal(int64(2)))
+		return entry
+	}
+	known := func() *cache.CacheEntry {
+		return &cache.CacheEntry{
+			Name: "/p", Type: "String", Version: 1,
+			Tags: map[string]string{"env": "dev", "team": "core"}, TagsComplete: true, TagsFetchedAt: fetchedAt,
+			VersionHistory: []cache.VersionHistoryEntry{{Version: 1}},
+		}
+	}
+
+	It("keeps known tags on an update without --tags", func() {
+		entry := run(true, known())
+		Expect(entry.Tags).To(Equal(map[string]string{"env": "dev", "team": "core"}))
+		Expect(entry.TagsComplete).To(BeTrue())
+		Expect(entry.TagsFetchedAt).To(BeTemporally("==", fetchedAt))
+		Expect(entry.VersionHistory).To(HaveLen(1))
+	})
+
+	It("merges --tags into known tags on an update", func() {
+		entry := run(true, known(), "--tags", "env=prod,owner=me")
+		Expect(entry.Tags).To(Equal(map[string]string{"env": "prod", "team": "core", "owner": "me"}))
+		Expect(entry.TagsFetchedAt).To(BeTemporally("==", fetchedAt))
+	})
+
+	It("leaves the tags of an uncached parameter to be fetched on an update", func() {
+		entry := run(true, nil, "--tags", "owner=me")
+		Expect(entry.Tags).To(Equal(map[string]string{"owner": "me"}))
+		Expect(entry.TagsComplete).To(BeFalse())
+	})
+
+	It("caches exactly the tags sent on a create, ignoring a stale entry", func() {
+		entry := run(false, known(), "--tags", "owner=me")
+		Expect(entry.Tags).To(Equal(map[string]string{"owner": "me"}))
+		Expect(entry.TagsComplete).To(BeTrue())
+		Expect(entry.TagsFetchedAt).To(BeTemporally("~", time.Now(), time.Minute))
+		Expect(entry.VersionHistory).To(BeEmpty())
+	})
 })
