@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"encoding/json"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -82,5 +83,38 @@ func TestDialogsAcceptPastedAndMultiByteInput(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRemoveTagSubmitsHighlightedTag(t *testing.T) {
+	var removed []string
+	base := newFakeAWSModel(t, "ssm", func(target string, body []byte) (int, string) {
+		var in struct{ TagKeys []string }
+		_ = json.Unmarshal(body, &in)
+		if target == "AmazonSSM.RemoveTagsFromResource" {
+			removed = append(removed, in.TagKeys...)
+		}
+		return 200, `{}`
+	})
+	base.state = dialogModel().state
+	base.state.DescribeEntry.Tags = map[string]string{"env": "prod"}
+	enter := tea.KeyMsg{Type: tea.KeyEnter}
+
+	got, cmd := updateModel(t, base, keyRune('D')).Update(enter)
+	if cmd == nil || got.(Model).state.TagInputActive {
+		t.Fatalf("enter did not submit the highlighted tag: %q", got.(Model).state.TagError)
+	}
+	if msg := cmd().(tagCompleteMsg); msg.err != nil || msg.key != "env" || len(removed) != 1 || removed[0] != "env" {
+		t.Fatalf("removed %v with result %+v, want env", removed, msg)
+	}
+
+	// Typed text, even blank, is never replaced by the highlighted tag.
+	blank := updateModel(t, updateModel(t, base, keyRune('D')), tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}})
+	if got, cmd := blank.Update(enter); cmd != nil || got.(Model).state.TagError == "" {
+		t.Error("blank input removed a tag")
+	}
+	// Adding has no highlighted tag to fall back to.
+	if got, cmd := updateModel(t, base, keyRune('T')).Update(enter); cmd != nil || got.(Model).state.TagError == "" {
+		t.Error("empty input was accepted when adding a tag")
 	}
 }
