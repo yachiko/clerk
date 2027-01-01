@@ -15,7 +15,7 @@ func TestSuccessfulEmptyRefreshIsNotOffline(t *testing.T) {
 	m := newFakeAWSModel(t, "ssm", func(string, []byte) (int, string) { return 200, `{}` })
 	m = updateModel(t, m, entriesLoadedMsg{entries: []cache.CacheEntry{{Name: "/stale", Type: "String"}}})
 
-	m = updateModel(t, m, backgroundRefreshCompleteMsg{loadFromCache: true})
+	m = updateModel(t, m, backgroundRefreshCompleteMsg{})
 	if m.state.OfflineMode {
 		t.Error("successful refresh switched to offline mode")
 	}
@@ -71,7 +71,7 @@ func TestOfflineModeFollowsRefreshOutcome(t *testing.T) {
 		t.Error("describe claims to be offline although the value was loaded")
 	}
 
-	m = updateModel(t, m, backgroundRefreshCompleteMsg{loadFromCache: true})
+	m = updateModel(t, m, backgroundRefreshCompleteMsg{})
 	if m.state.OfflineMode {
 		t.Error("successful refresh did not leave offline mode")
 	}

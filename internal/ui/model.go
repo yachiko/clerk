@@ -75,10 +75,7 @@ func (m Model) Init() tea.Cmd {
 
 // loadEntries loads entries from cache
 func (m Model) loadEntries() tea.Msg {
-	entries := m.cache.GetAll()
-	// Update cache age
-	m.state.CacheAge = m.cache.GetAge()
-	return entriesLoadedMsg{entries: entries}
+	return entriesLoadedMsg{entries: m.cache.GetAll()}
 }
 
 // checkBackgroundRefresh checks if cache should be refreshed in background
@@ -159,7 +156,7 @@ func waitForProgress(ch chan refreshEvent) tea.Cmd {
 			return nil
 		}
 		if event.done {
-			return backgroundRefreshCompleteMsg{loadFromCache: true, err: event.err}
+			return backgroundRefreshCompleteMsg{err: event.err}
 		}
 		return backgroundRefreshProgressMsg{current: event.current, total: event.total, ch: ch}
 	}
@@ -176,10 +173,7 @@ type backgroundRefreshProgressMsg struct {
 	ch      chan refreshEvent
 }
 type backgroundRefreshCompleteMsg struct {
-	// loadFromCache signals that the handler should re-read entries from
-	// the cache manager rather than carrying them on the message.
-	loadFromCache bool
-	err           error
+	err error
 }
 
 type statusMsg string
@@ -237,7 +231,6 @@ type moveCompleteMsg struct {
 	target      string
 	destination *aws.Parameter
 	partial     bool // the destination was written but the source was not deleted
-	warning     string
 	err         error
 }
 
@@ -246,7 +239,6 @@ type copyCompleteMsg struct {
 	target      string
 	destination *aws.Parameter
 	partial     bool // the destination was written but a later step failed
-	warning     string
 	err         error
 }
 
@@ -284,8 +276,6 @@ type historyRefreshMsg struct {
 
 // Update implements tea.Model
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	var cmds []tea.Cmd
-
 	if _, ok := msg.(tea.KeyMsg); ok && m.state.ErrorHeld {
 		m.state.ErrorMessage, m.state.ErrorHeld = "", false
 	}
@@ -359,7 +349,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Pass other keys to search input
 			var cmd tea.Cmd
 			m.searchInput, cmd = m.searchInput.Update(msg)
-			cmds = append(cmds, cmd)
 
 			// Update filter and suggestions on input change
 			if m.state.SearchQuery != m.searchInput.Value() {
@@ -367,7 +356,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.updatePathSuggestions()
 				m.filterEntries()
 			}
-			return m, tea.Batch(cmds...)
+			return m, cmd
 		}
 	}
 
@@ -666,15 +655,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, func() tea.Msg { return errorMsg("Move failed: " + changeErrorDetail(msg.err)) }
 		}
 
+		cacheFailed := false
 		// Remove from cache, unless the source still exists remotely
 		if !msg.partial {
 			if err := m.cache.Delete(msg.source); err != nil {
-				msg.warning = "remote move succeeded but cache delete failed: " + err.Error()
+				cacheFailed = true
 			}
 		}
 		if msg.destination != nil {
 			if err := m.cache.Update(destinationEntry(msg.destination)); err != nil {
-				msg.warning = "remote move succeeded but cache update failed: " + err.Error()
+				cacheFailed = true
 			}
 		}
 
@@ -685,7 +675,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		// Reload entries from cache
 		status := fmt.Sprintf("Moved %s to %s", msg.source, msg.target)
-		if msg.warning != "" {
+		if cacheFailed {
 			status += " (remote write succeeded; cache refresh needed)"
 		}
 		return m, tea.Batch(
@@ -700,9 +690,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, func() tea.Msg { return errorMsg("Copy failed: " + changeErrorDetail(msg.err)) }
 		}
 
+		cacheFailed := false
 		if msg.destination != nil {
 			if err := m.cache.Update(destinationEntry(msg.destination)); err != nil {
-				msg.warning = "remote copy succeeded but cache update failed: " + err.Error()
+				cacheFailed = true
 			}
 		}
 
@@ -713,7 +704,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		// Reload entries from cache
 		status := fmt.Sprintf("Copied %s to %s", msg.source, msg.target)
-		if msg.warning != "" {
+		if cacheFailed {
 			status += " (remote write succeeded; cache refresh needed)"
 		}
 		return m, tea.Batch(
@@ -838,7 +829,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		})
 	}
 
-	return m, tea.Batch(cmds...)
+	return m, nil
 }
 
 // handleKeyPress handles keyboard input
@@ -856,11 +847,6 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Global keys
 	switch msg.String() {
 	case "ctrl+c", "q":
-		if m.state.SearchActive {
-			m.state.SearchActive = false
-			m.searchInput.Blur()
-			return m, nil
-		}
 		if m.state.Mode == ViewModeDescribe {
 			m.closeDescribe()
 			return m, nil
@@ -1180,7 +1166,7 @@ func (m Model) handleDescribeKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	switch msg.String() {
-	case "esc", "q":
+	case "esc":
 		m.closeDescribe()
 		return m, nil
 
