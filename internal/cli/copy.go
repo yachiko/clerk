@@ -84,18 +84,10 @@ func runCopy(cmd *cobra.Command, args []string) error {
 	// Update cache with region and account ID
 	cacheMgr, err := cache.NewManager(cfg, client.GetRegion(), client.GetAccountID(), client.GetBackend())
 
-	// Refresh cache entry for destination. Cache update failures are
-	// non-fatal: the parameter already exists in AWS and the next refresh
-	// will reconcile.
-	destParamRetrieved, getErr := client.GetParameter(ctx, destination, false)
-	if err == nil && getErr == nil {
-		_ = cacheMgr.Update(cache.CacheEntry{
-			Name:             destParamRetrieved.Name,
-			Type:             destParamRetrieved.Type,
-			Version:          destParamRetrieved.Version,
-			LastModifiedDate: destParamRetrieved.LastModifiedDate,
-			Tags:             destParamRetrieved.Tags,
-		})
+	// Cache update failures are non-fatal: the parameter already exists in AWS
+	// and the next refresh will reconcile.
+	if err == nil {
+		_ = cacheMgr.Update(transferCacheEntry(transfer.Destination))
 	}
 
 	// Output result
@@ -121,4 +113,22 @@ func runCopy(cmd *cobra.Command, args []string) error {
 	fmt.Printf("  Region:      %s\n", client.GetRegion())
 
 	return nil
+}
+
+// transferCacheEntry builds the cache entry for the verified destination of a
+// transfer. Nil tags are unknown rather than absent, so they stay marked as
+// incomplete and are fetched later.
+func transferCacheEntry(destination *aws.Parameter) cache.CacheEntry {
+	entry := cache.CacheEntry{
+		Name:             destination.Name,
+		Type:             destination.Type,
+		Version:          destination.Version,
+		LastModifiedDate: destination.LastModifiedDate,
+	}
+	if destination.Tags != nil {
+		entry.Tags = destination.Tags
+		entry.TagsComplete = true
+		entry.TagsFetchedAt = time.Now()
+	}
+	return entry
 }

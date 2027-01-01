@@ -16,6 +16,10 @@ import (
 var moveForce bool
 var moveOverwrite bool
 
+// moveTimeout bounds the AWS calls before and after the confirmation, each
+// separately. Tests shorten it.
+var moveTimeout = 30 * time.Second
+
 // InitMoveCommand initializes the MOVE command
 func InitMoveCommand() *cobra.Command {
 	moveCmd := &cobra.Command{
@@ -51,7 +55,8 @@ func runMove(cmd *cobra.Command, args []string) error {
 	if err := requireWritableBackend(); err != nil {
 		return err
 	}
-	ctx := context.Background()
+	ctx, cancelSetup := context.WithTimeout(context.Background(), moveTimeout)
+	defer cancelSetup()
 
 	source := args[0]
 	destination := args[1]
@@ -103,7 +108,7 @@ func runMove(cmd *cobra.Command, args []string) error {
 	}
 	// The destructive-operation deadline starts after the human decision, so a
 	// slow prompt cannot consume the time budget for the remote mutation.
-	transferCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	transferCtx, cancel := context.WithTimeout(context.Background(), moveTimeout)
 	defer cancel()
 	transfer, err := client.Transfer(transferCtx, aws.TransferInput{Source: source, Destination: destination, Move: true, Overwrite: moveOverwrite})
 	if err != nil {
@@ -116,16 +121,7 @@ func runMove(cmd *cobra.Command, args []string) error {
 	// Cache mutations are best-effort — the next refresh reconciles.
 	if err == nil {
 		_ = cacheMgr.Delete(source)
-		destParamRetrieved, getErr := client.GetParameter(ctx, destination, false)
-		if getErr == nil {
-			_ = cacheMgr.Update(cache.CacheEntry{
-				Name:             destParamRetrieved.Name,
-				Type:             destParamRetrieved.Type,
-				Version:          destParamRetrieved.Version,
-				LastModifiedDate: destParamRetrieved.LastModifiedDate,
-				Tags:             destParamRetrieved.Tags,
-			})
-		}
+		_ = cacheMgr.Update(transferCacheEntry(transfer.Destination))
 	}
 
 	// Output result
