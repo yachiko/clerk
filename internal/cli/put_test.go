@@ -13,6 +13,7 @@ import (
 	"github.com/yachiko/clerk/internal/aws"
 	"github.com/yachiko/clerk/internal/cache"
 	"github.com/yachiko/clerk/internal/config"
+	"github.com/yachiko/clerk/internal/testutil/fakeaws"
 )
 
 var _ = Describe("decideExisting", func() {
@@ -152,7 +153,7 @@ var _ = Describe("put cache entry", func() {
 	// returns the cached entry afterwards.
 	run := func(exists bool, cached *cache.CacheEntry, args ...string) *cache.CacheEntry {
 		GinkgoHelper()
-		startFakeAWS(map[string]func(map[string]any) any{
+		fakeaws.Start(GinkgoT(), &fakeaws.Server{Respond: fakeaws.Handlers(map[string]func(map[string]any) any{
 			"GetParameter": func(map[string]any) any {
 				if !exists {
 					return nil
@@ -161,7 +162,7 @@ var _ = Describe("put cache entry", func() {
 			},
 			"PutParameter":      func(map[string]any) any { return map[string]any{"Version": 2} },
 			"AddTagsToResource": func(map[string]any) any { return map[string]any{} },
-		})
+		})})
 		open := func() *cache.Manager {
 			manager, err := cache.NewManager(&config.Config{CacheTTL: time.Hour}, region, account)
 			Expect(err).NotTo(HaveOccurred())

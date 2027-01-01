@@ -8,6 +8,7 @@ import (
 	"github.com/yachiko/clerk/internal/aws"
 	"github.com/yachiko/clerk/internal/cache"
 	"github.com/yachiko/clerk/internal/config"
+	"github.com/yachiko/clerk/internal/testutil/fakeaws"
 )
 
 var _ = Describe("transferCacheEntry", func() {
@@ -43,10 +44,10 @@ var _ = Describe("transferCacheEntry", func() {
 
 var _ = Describe("cp and mv", func() {
 	// start serves one parameter, /src, that can be copied and deleted.
-	start := func() *fakeAWS {
+	start := func() *fakeaws.Server {
 		GinkgoHelper()
 		existing := map[any]bool{"/src": true}
-		return startFakeAWS(map[string]func(map[string]any) any{
+		return fakeaws.Start(GinkgoT(), &fakeaws.Server{Respond: fakeaws.Handlers(map[string]func(map[string]any) any{
 			"GetParameter": func(input map[string]any) any {
 				if !existing[input["Name"]] {
 					return nil
@@ -65,7 +66,7 @@ var _ = Describe("cp and mv", func() {
 				delete(existing, input["Name"])
 				return map[string]any{}
 			},
-		})
+		})})
 	}
 
 	// The last call must belong to the transfer itself: for cp the read that
@@ -81,7 +82,7 @@ var _ = Describe("cp and mv", func() {
 			Expect(entries).To(HaveLen(1))
 			Expect(entries[0].Name).To(Equal("/dst"))
 
-			operations := server.operations()
+			operations := server.Operations()
 			reads := 0
 			for _, operation := range operations {
 				if operation == "GetParameter" {
@@ -97,12 +98,12 @@ var _ = Describe("cp and mv", func() {
 
 	It("gives up when mv cannot identify the account in time", func() {
 		server := start()
-		server.hangIdentity = true
+		server.HangIdentity = true
 		previous := moveTimeout
 		DeferCleanup(func() { moveTimeout = previous })
 		moveTimeout = 200 * time.Millisecond
 
 		Expect(runClerk("mv", "/src", "/dst", "--force")).To(MatchError(ContainSubstring("deadline exceeded")))
-		Expect(server.operations()).To(BeEmpty())
+		Expect(server.Operations()).To(BeEmpty())
 	})
 })

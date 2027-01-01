@@ -8,6 +8,7 @@ import (
 	awsSDK "github.com/aws/aws-sdk-go-v2/aws"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/yachiko/clerk/internal/testutil/fakeaws"
 )
 
 var _ = Describe("Server-side name filter", func() {
@@ -46,9 +47,9 @@ var _ = Describe("Server-side name filter", func() {
 	)
 
 	It("sends the filter on every page and still matches locally", func() {
-		fake := &fakeAWS{respond: func(_ string, input map[string]any) (int, any) {
+		fake := &fakeaws.Server{Respond: func(r fakeaws.Request) (int, any) {
 			// The service may return an empty page together with a token.
-			if input["NextToken"] == nil {
+			if r.Input["NextToken"] == nil {
 				return http.StatusOK, map[string]any{"Parameters": []any{}, "NextToken": "page-2"}
 			}
 			return http.StatusOK, map[string]any{"Parameters": []any{
@@ -57,7 +58,7 @@ var _ = Describe("Server-side name filter", func() {
 				map[string]any{"Name": "/development/db"},
 			}}
 		}}
-		startFakeAWS(fake)
+		fakeaws.Start(GinkgoT(), fake)
 		client, err := NewClient(context.Background(), ClientOptions{})
 		Expect(err).NotTo(HaveOccurred())
 
@@ -69,27 +70,27 @@ var _ = Describe("Server-side name filter", func() {
 		}
 		Expect(names).To(Equal([]string{"/dev", "/dev/db"}))
 
-		Expect(fake.calls).To(HaveLen(2))
-		for _, call := range fake.calls {
-			Expect(call.operation).To(Equal("DescribeParameters"))
-			Expect(call.input["ParameterFilters"]).To(Equal([]any{
+		Expect(fake.Requests()).To(HaveLen(2))
+		for _, call := range fake.Requests() {
+			Expect(call.Operation).To(Equal("DescribeParameters"))
+			Expect(call.Input["ParameterFilters"]).To(Equal([]any{
 				map[string]any{"Key": "Name", "Option": "BeginsWith", "Values": []any{"/dev"}},
 			}))
 		}
 	})
 
 	It("sends no filter when listing everything", func() {
-		fake := &fakeAWS{respond: func(string, map[string]any) (int, any) {
+		fake := &fakeaws.Server{Respond: func(fakeaws.Request) (int, any) {
 			return http.StatusOK, map[string]any{"Parameters": []any{map[string]any{"Name": "/dev"}}}
 		}}
-		startFakeAWS(fake)
+		fakeaws.Start(GinkgoT(), fake)
 		client, err := NewClient(context.Background(), ClientOptions{})
 		Expect(err).NotTo(HaveOccurred())
 
 		params, err := client.ListParameters(context.Background(), "", true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(params).To(HaveLen(1))
-		Expect(fake.calls).To(HaveLen(1))
-		Expect(fake.calls[0].input).NotTo(HaveKey("ParameterFilters"))
+		Expect(fake.Requests()).To(HaveLen(1))
+		Expect(fake.Requests()[0].Input).NotTo(HaveKey("ParameterFilters"))
 	})
 })

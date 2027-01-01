@@ -6,13 +6,14 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/yachiko/clerk/internal/testutil/fakeaws"
 )
 
 var _ = Describe("Transfer", func() {
 	type stored struct{ paramType, tier, value string }
 
 	var (
-		fake   *fakeAWS
+		fake   *fakeaws.Server
 		params map[string]stored
 		tags   map[string]map[string]string
 		denied string // operation the endpoint refuses
@@ -34,16 +35,17 @@ var _ = Describe("Transfer", func() {
 		params = map[string]stored{"/source": {"String", "Advanced", "new"}}
 		tags = map[string]map[string]string{"/source": {"team": "core"}}
 		denied = ""
-		fake = &fakeAWS{respond: func(operation string, input map[string]any) (int, any) {
+		fake = &fakeaws.Server{Respond: func(r fakeaws.Request) (int, any) {
+			operation, input := r.Operation, r.Input
 			if operation == denied {
-				return http.StatusBadRequest, map[string]any{"__type": "AccessDeniedException"}
+				return fakeaws.Error("AccessDeniedException")
 			}
 			switch operation {
 			case "GetParameter":
 				name := input["Name"].(string)
 				p, ok := params[name]
 				if !ok {
-					return http.StatusBadRequest, map[string]any{"__type": "ParameterNotFound"}
+					return fakeaws.Error("ParameterNotFound")
 				}
 				// Like the service, GetParameter does not report the tier.
 				return http.StatusOK, map[string]any{"Parameter": map[string]any{
@@ -73,7 +75,7 @@ var _ = Describe("Transfer", func() {
 				return http.StatusOK, map[string]any{}
 			}
 		}}
-		startFakeAWS(fake)
+		fakeaws.Start(GinkgoT(), fake)
 		var err error
 		client, err = NewClient(context.Background(), ClientOptions{})
 		Expect(err).NotTo(HaveOccurred())
@@ -103,8 +105,8 @@ var _ = Describe("Transfer", func() {
 		result, err := transfer()
 		Expect(err).To(MatchError(ContainSubstring("destination type/tier differs from source")))
 		Expect(result.DestinationWritten).To(BeFalse())
-		for _, call := range fake.calls {
-			Expect(call.operation).NotTo(Equal("PutParameter"))
+		for _, call := range fake.Requests() {
+			Expect(call.Operation).NotTo(Equal("PutParameter"))
 		}
 		Expect(params["/destination"]).To(Equal(destination))
 	},
@@ -147,12 +149,13 @@ var _ = Describe("Transfer", func() {
 		})
 
 		It("completes with unknown tags when they cannot be read back", func() {
-			respond := fake.respond
-			fake.respond = func(operation string, input map[string]any) (int, any) {
+			respond := fake.Respond
+			fake.Respond = func(r fakeaws.Request) (int, any) {
+				operation, input := r.Operation, r.Input
 				if operation == "ListTagsForResource" && input["ResourceId"] == "/destination" {
-					return http.StatusBadRequest, map[string]any{"__type": "AccessDeniedException"}
+					return fakeaws.Error("AccessDeniedException")
 				}
-				return respond(operation, input)
+				return respond(r)
 			}
 			result, err := transfer()
 			Expect(err).NotTo(HaveOccurred())
