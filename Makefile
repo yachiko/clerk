@@ -133,19 +133,19 @@ moto-stop:
 ## Run integration tests
 test-integration: build moto-start
 	@echo "Running integration tests..."
-	MOTO_ENDPOINT=http://localhost:5000 $(GOTEST) -v -tags=integration ./internal/integration/...
+	MOTO_ENDPOINT=http://localhost:5000 $(GOTEST) -v -count=1 -tags=integration ./internal/integration/...
 	$(MAKE) moto-stop
 
 ## Run integration tests with fixtures (hundreds of parameters)
 test-integration-large: build moto-start
 	@echo "Running large scale integration tests..."
-	MOTO_ENDPOINT=http://localhost:5000 $(GOTEST) -v -tags=integration -timeout 10m ./internal/integration/... -run "LargeScale"
+	MOTO_ENDPOINT=http://localhost:5000 $(GOTEST) -v -count=1 -tags=integration -timeout 10m ./internal/integration/... -run "LargeScale"
 	$(MAKE) moto-stop
 
 ## Run integration benchmarks
 bench-integration: build moto-start
 	@echo "Running integration benchmarks..."
-	MOTO_ENDPOINT=http://localhost:5000 $(GOTEST) -v -tags=integration -bench=. -benchmem ./internal/integration/...
+	MOTO_ENDPOINT=http://localhost:5000 $(GOTEST) -v -count=1 -tags=integration -bench=. -benchmem ./internal/integration/...
 	$(MAKE) moto-stop
 
 ## Run all tests (unit + integration)
