@@ -574,7 +574,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case editCompleteMsg:
 		if msg.err != nil {
-			return m, func() tea.Msg { return errorMsg(msg.err.Error()) }
+			return m, func() tea.Msg { return errorMsg(changeErrorDetail(msg.err)) }
 		}
 
 		// Update cache
@@ -617,7 +617,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case editPreparedMsg:
 		if msg.err != nil {
-			return m, func() tea.Msg { return errorMsg(msg.err.Error()) }
+			return m, func() tea.Msg { return errorMsg(changeErrorDetail(msg.err)) }
 		}
 		// tea.ExecProcess releases and restores the terminal around an
 		// interactive editor. Saving deliberately uses a fresh deadline after
@@ -636,7 +636,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case deleteCompleteMsg:
 		if msg.err != nil {
-			return m, func() tea.Msg { return errorMsg("Delete failed: " + msg.err.Error()) }
+			return m, func() tea.Msg { return errorMsg("Delete failed: " + errorDetail(msg.err)) }
 		}
 
 		// Remove from cache
@@ -652,7 +652,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case moveCompleteMsg:
 		if msg.err != nil && !msg.partial {
-			return m, func() tea.Msg { return errorMsg("Move failed: " + msg.err.Error()) }
+			return m, func() tea.Msg { return errorMsg("Move failed: " + changeErrorDetail(msg.err)) }
 		}
 
 		// Remove from cache, unless the source still exists remotely
@@ -668,7 +668,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		if msg.partial {
-			text := fmt.Sprintf("Move incomplete: %s was created, but %s was retained: %v", msg.target, msg.source, msg.err)
+			text := fmt.Sprintf("Move incomplete: %s was created, but %s was retained: %s", msg.target, msg.source, changeErrorDetail(msg.err))
 			return m, tea.Batch(m.loadEntries, func() tea.Msg { return errorMsg(text) })
 		}
 
@@ -686,7 +686,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case copyCompleteMsg:
 		if msg.err != nil && !msg.partial {
-			return m, func() tea.Msg { return errorMsg("Copy failed: " + msg.err.Error()) }
+			return m, func() tea.Msg { return errorMsg("Copy failed: " + changeErrorDetail(msg.err)) }
 		}
 
 		if msg.destination != nil {
@@ -696,7 +696,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		if msg.partial {
-			text := fmt.Sprintf("Copy incomplete: %s was created, but: %v", msg.target, msg.err)
+			text := fmt.Sprintf("Copy incomplete: %s was created, but: %s", msg.target, changeErrorDetail(msg.err))
 			return m, tea.Batch(m.loadEntries, func() tea.Msg { return errorMsg(text) })
 		}
 
@@ -714,10 +714,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case labelCompleteMsg:
 		if msg.err != nil {
-			m.state.ErrorMessage = fmt.Sprintf("Label %s failed: %v", msg.action, msg.err)
-			return m, tea.Tick(3*time.Second, func(t time.Time) tea.Msg {
-				return clearStatusMsg{}
-			})
+			return m, func() tea.Msg {
+				return errorMsg(fmt.Sprintf("Label %s failed: %s", msg.action, errorDetail(msg.err)))
+			}
 		}
 
 		// Refresh history to show updated labels
@@ -728,10 +727,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tagCompleteMsg:
 		if msg.err != nil {
-			m.state.ErrorMessage = fmt.Sprintf("Tag %s failed: %v", msg.action, msg.err)
-			return m, tea.Tick(3*time.Second, func(t time.Time) tea.Msg {
-				return clearStatusMsg{}
-			})
+			return m, func() tea.Msg {
+				return errorMsg(fmt.Sprintf("Tag %s failed: %s", msg.action, errorDetail(msg.err)))
+			}
 		}
 
 		// Refresh tags on the entry
@@ -1793,7 +1791,7 @@ func (m Model) editSecret(name string) tea.Cmd {
 		// Get current value
 		param, err := m.client.GetParameter(ctx, name, true)
 		if err != nil {
-			return editPreparedMsg{err: fmt.Errorf("failed to get parameter: %w", err)}
+			return editPreparedMsg{err: err}
 		}
 		if param.Binary {
 			return editPreparedMsg{err: fmt.Errorf("SecretBinary values cannot be opened in an editor")}
@@ -2313,7 +2311,7 @@ func (m Model) refreshTags() tea.Cmd {
 
 		tags, err := m.client.GetParameterTags(ctx, name)
 		if err != nil {
-			return errorMsg(fmt.Sprintf("Failed to refresh tags: %v", err))
+			return errorMsg("Failed to refresh tags: " + errorDetail(err))
 		}
 
 		return tagsRefreshMsg{name: name, generation: generation, tags: tags}
@@ -2329,7 +2327,7 @@ func (m Model) refreshHistory() tea.Cmd {
 
 		history, err := m.client.GetParameterHistory(ctx, name, 50, false)
 		if err != nil {
-			return errorMsg(fmt.Sprintf("Failed to refresh history: %v", err))
+			return errorMsg("Failed to refresh history: " + errorDetail(err))
 		}
 
 		return historyRefreshMsg{name: name, generation: generation, history: history}
