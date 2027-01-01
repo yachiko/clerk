@@ -191,11 +191,12 @@ type describeLoadFailedMsg struct {
 	text       string
 }
 
-type versionValuesLoadedMsg struct {
+type versionValueLoadedMsg struct {
 	name       string
 	generation uint64
-	versions   map[int64]string // version -> value mapping
-	err        error            // first failure; versions may still hold earlier results
+	version    int64
+	value      string // plaintext, unless err is set
+	err        error
 }
 
 // copyValueReadyMsg carries a plaintext value fetched only to be copied.
@@ -526,22 +527,25 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.state.DescribeLoading = false
 		return m, func() tea.Msg { return errorMsg(msg.text) }
 
-	case versionValuesLoadedMsg:
+	case versionValueLoadedMsg:
 		if msg.generation != m.state.DescribeGeneration || msg.name != m.state.DescribeParamName || m.state.Mode != ViewModeDescribe {
 			return m, nil
 		}
-		// Update history entries with loaded values
+		if msg.err != nil {
+			if i := m.state.HistoryIndex; i < 0 || i >= len(m.state.DescribeHistory) || m.state.DescribeHistory[i].Version != msg.version {
+				// The user moved on to another version, which loads separately.
+				return m, nil
+			}
+			m.state.DescribeValueLoading = false
+			return m, func() tea.Msg { return errorMsg("Failed to load version value: " + msg.err.Error()) }
+		}
 		for i := range m.state.DescribeHistory {
-			if value, ok := msg.versions[m.state.DescribeHistory[i].Version]; ok {
-				m.state.DescribeHistory[i].Value = value
+			if m.state.DescribeHistory[i].Version == msg.version {
+				m.state.DescribeHistory[i].Value = msg.value
 				m.state.DescribeHistory[i].ValueLoaded = true
 			}
 		}
 		m.syncDescribeValue()
-		if msg.err != nil {
-			m.state.DescribeValueLoading = false
-			return m, func() tea.Msg { return errorMsg("Failed to load version value: " + msg.err.Error()) }
-		}
 		return m, nil
 
 	case copyValueReadyMsg:
@@ -1373,26 +1377,7 @@ func (m Model) updateSelectedVersion() (tea.Model, tea.Cmd) {
 
 	// Value not loaded, show loading message and trigger fetch
 	m.state.DescribeValueLoading = true
-
-	// Determine which versions need to be loaded
-	batchSize := m.config.DescribeVersionBatchSize
-	if batchSize <= 0 {
-		batchSize = 10
-	}
-
-	// Load a batch starting from current index
-	var versionsToLoad []int64
-	for i := m.state.HistoryIndex; i < len(m.state.DescribeHistory) && len(versionsToLoad) < batchSize; i++ {
-		if !m.state.DescribeHistory[i].ValueLoaded {
-			versionsToLoad = append(versionsToLoad, m.state.DescribeHistory[i].Version)
-		}
-	}
-
-	if len(versionsToLoad) > 0 {
-		return m, m.loadVersionValues(m.state.DescribeParamName, versionsToLoad)
-	}
-
-	return m, nil
+	return m, m.loadVersionValue(m.state.DescribeParamName, entry.Version)
 }
 
 // updatePathSuggestions updates path-based suggestions for autocomplete
@@ -1979,22 +1964,22 @@ func (m Model) handleConfirmKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// loadVersionValues loads values for specific versions
-func (m Model) loadVersionValues(paramName string, versions []int64) tea.Cmd {
+// loadVersionValue decrypts one version. Other versions stay undecrypted until
+// the user selects them.
+func (m Model) loadVersionValue(paramName string, version int64) tea.Cmd {
 	generation := m.state.DescribeGeneration
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 
-		versionMap := make(map[int64]string)
-		for _, version := range versions {
-			param, err := m.getVersionPlaintext(ctx, paramName, version)
-			if err != nil {
-				return versionValuesLoadedMsg{name: paramName, generation: generation, versions: versionMap, err: err}
-			}
-			versionMap[version] = param.Value
+		msg := versionValueLoadedMsg{name: paramName, generation: generation, version: version}
+		param, err := m.getVersionPlaintext(ctx, paramName, version)
+		if err != nil {
+			msg.err = err
+			return msg
 		}
-		return versionValuesLoadedMsg{name: paramName, generation: generation, versions: versionMap}
+		msg.value = param.Value
+		return msg
 	}
 }
 

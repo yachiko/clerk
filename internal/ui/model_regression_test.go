@@ -23,7 +23,7 @@ func TestDescribeResultsRequireCurrentIdentityAndGeneration(t *testing.T) {
 	if m.state.DescribeValue != "b" {
 		t.Fatal("current result was not accepted")
 	}
-	m = updateModel(t, m, versionValuesLoadedMsg{name: "/a", generation: 1, versions: map[int64]string{1: "wrong"}})
+	m = updateModel(t, m, versionValueLoadedMsg{name: "/a", generation: 1, version: 1, value: "wrong"})
 	if m.state.DescribeValue != "b" {
 		t.Fatal("stale version result changed the active detail")
 	}
