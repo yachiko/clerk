@@ -242,6 +242,7 @@ type copyCompleteMsg struct {
 	source      string
 	target      string
 	destination *aws.Parameter
+	partial     bool // the destination was written but a later step failed
 	warning     string
 	err         error
 }
@@ -649,7 +650,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		if msg.destination != nil {
-			if err := m.cache.Update(cache.CacheEntry{Name: msg.destination.Name, Type: msg.destination.Type, Version: msg.destination.Version, LastModifiedDate: msg.destination.LastModifiedDate, Tags: msg.destination.Tags, TagsComplete: true, TagsFetchedAt: time.Now()}); err != nil {
+			if err := m.cache.Update(destinationEntry(msg.destination)); err != nil {
 				msg.warning = "remote move succeeded but cache update failed: " + err.Error()
 			}
 		}
@@ -672,15 +673,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		)
 
 	case copyCompleteMsg:
-		if msg.err != nil {
+		if msg.err != nil && !msg.partial {
 			return m, func() tea.Msg { return errorMsg("Copy failed: " + msg.err.Error()) }
 		}
 
 		if msg.destination != nil {
-			if err := m.cache.Update(cache.CacheEntry{Name: msg.destination.Name, Type: msg.destination.Type, Version: msg.destination.Version, LastModifiedDate: msg.destination.LastModifiedDate, Tags: msg.destination.Tags, TagsComplete: true, TagsFetchedAt: time.Now()}); err != nil {
+			if err := m.cache.Update(destinationEntry(msg.destination)); err != nil {
 				msg.warning = "remote copy succeeded but cache update failed: " + err.Error()
 			}
 		}
+
+		if msg.partial {
+			text := fmt.Sprintf("Copy incomplete: %s was created, but: %v", msg.target, msg.err)
+			return m, tea.Batch(m.loadEntries, func() tea.Msg { return errorMsg(text) })
+		}
+
 		// Reload entries from cache
 		status := fmt.Sprintf("Copied %s to %s", msg.source, msg.target)
 		if msg.warning != "" {
@@ -1863,13 +1870,33 @@ func (m Model) deleteSecret(name string) tea.Cmd {
 	}
 }
 
+// writtenDestination returns the destination of a transfer, or nil if none was
+// written. When it was written but could not be read back, it is described from
+// the source: the UI never overwrites, so it is version 1 of a new parameter.
+func writtenDestination(result aws.TransferResult, target string) *aws.Parameter {
+	if result.Destination != nil || !result.DestinationWritten || result.Source == nil {
+		return result.Destination
+	}
+	return &aws.Parameter{Name: target, Type: result.Source.Type, Version: 1, LastModifiedDate: time.Now()}
+}
+
+// destinationEntry converts a transfer destination to a cache entry. Nil tags
+// are unknown rather than empty, and are left for the next refresh to fetch.
+func destinationEntry(p *aws.Parameter) cache.CacheEntry {
+	entry := cache.CacheEntry{Name: p.Name, Type: p.Type, Version: p.Version, LastModifiedDate: p.LastModifiedDate}
+	if p.Tags != nil {
+		entry.Tags, entry.TagsComplete, entry.TagsFetchedAt = p.Tags, true, time.Now()
+	}
+	return entry
+}
+
 // moveSecret moves/renames a parameter
 func (m Model) moveSecret(source, target string) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		result, err := m.client.Transfer(ctx, aws.TransferInput{Source: source, Destination: target, Move: true})
-		return moveCompleteMsg{source: source, target: target, destination: result.Destination, partial: result.DestinationWritten && !result.SourceDeleted, err: err}
+		return moveCompleteMsg{source: source, target: target, destination: writtenDestination(result, target), partial: result.DestinationWritten && !result.SourceDeleted, err: err}
 	}
 }
 
@@ -1879,7 +1906,7 @@ func (m Model) copySecretAs(source, target string) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		result, err := m.client.Transfer(ctx, aws.TransferInput{Source: source, Destination: target})
-		return copyCompleteMsg{source: source, target: target, destination: result.Destination, err: err}
+		return copyCompleteMsg{source: source, target: target, destination: writtenDestination(result, target), partial: result.DestinationWritten && err != nil, err: err}
 	}
 }
 
