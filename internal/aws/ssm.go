@@ -170,19 +170,23 @@ func (c *Client) GetParameterMetadata(ctx context.Context, name string) (*Parame
 	if c.backend == "secretsmanager" {
 		return nil, errReadOnlySecretsManager
 	}
-	output, err := c.ssm.DescribeParameters(ctx, &ssm.DescribeParametersInput{ParameterFilters: []types.ParameterStringFilter{{Key: aws.String("Name"), Values: []string{name}}}})
-	if err != nil {
-		return nil, fmt.Errorf("failed to describe parameter: %w", err)
-	}
-	for _, p := range output.Parameters {
-		if aws.ToString(p.Name) != name {
-			continue
-		}
-		policies, err := encodePolicyTexts(p.Policies)
+	// A page may be empty and still be followed by the one holding the match.
+	paginator := ssm.NewDescribeParametersPaginator(c.ssm, &ssm.DescribeParametersInput{ParameterFilters: []types.ParameterStringFilter{{Key: aws.String("Name"), Values: []string{name}}}})
+	for paginator.HasMorePages() {
+		output, err := paginator.NextPage(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("failed to encode parameter policies: %w", err)
+			return nil, fmt.Errorf("failed to describe parameter: %w", err)
 		}
-		return &Parameter{Name: aws.ToString(p.Name), Type: string(p.Type), ARN: aws.ToString(p.ARN), DataType: aws.ToString(p.DataType), Description: aws.ToString(p.Description), KMSKeyID: aws.ToString(p.KeyId), Tier: string(p.Tier), AllowedPattern: aws.ToString(p.AllowedPattern), Policies: string(policies)}, nil
+		for _, p := range output.Parameters {
+			if aws.ToString(p.Name) != name {
+				continue
+			}
+			policies, err := encodePolicyTexts(p.Policies)
+			if err != nil {
+				return nil, fmt.Errorf("failed to encode parameter policies: %w", err)
+			}
+			return &Parameter{Name: aws.ToString(p.Name), Type: string(p.Type), ARN: aws.ToString(p.ARN), DataType: aws.ToString(p.DataType), Description: aws.ToString(p.Description), KMSKeyID: aws.ToString(p.KeyId), Tier: string(p.Tier), AllowedPattern: aws.ToString(p.AllowedPattern), Policies: string(policies)}, nil
+		}
 	}
 	return nil, fmt.Errorf("parameter metadata not found: %s", name)
 }
