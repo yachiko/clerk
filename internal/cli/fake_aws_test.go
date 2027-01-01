@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	"github.com/yachiko/clerk/internal/testutil"
@@ -19,6 +20,8 @@ type fakeAWS struct {
 	mu       sync.Mutex
 	calls    []string
 	handlers map[string]func(input map[string]any) any
+	// hangIdentity leaves the identity request unanswered until it is cancelled.
+	hangIdentity bool
 }
 
 // startFakeAWS points the SDK at a fake server, with an isolated home.
@@ -42,6 +45,15 @@ func startFakeAWS(handlers map[string]func(input map[string]any) any) *fakeAWS {
 func (f *fakeAWS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, operation, isSSM := strings.Cut(r.Header.Get("X-Amz-Target"), ".")
 	if !isSSM {
+		if f.hangIdentity {
+			// The server notices a cancelled request only once the body is read.
+			_, _ = io.Copy(io.Discard, r.Body)
+			select {
+			case <-r.Context().Done():
+			case <-time.After(5 * time.Second):
+			}
+			return
+		}
 		w.Header().Set("Content-Type", "text/xml")
 		_, _ = io.WriteString(w, `<GetCallerIdentityResponse><GetCallerIdentityResult><Account>123456789012</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`)
 		return
