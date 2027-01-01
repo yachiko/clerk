@@ -246,6 +246,12 @@ type labelCompleteMsg struct {
 	err     error
 }
 
+// Status wording for completed label and tag actions.
+var (
+	labelActionPhrases = map[string]string{"add": "added to", "remove": "removed from", "move": "moved to"}
+	tagActionPhrases   = map[string]string{"add": "added", "remove": "removed"}
+)
+
 type tagCompleteMsg struct {
 	action string
 	key    string
@@ -683,7 +689,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		// Refresh history to show updated labels
-		m.state.StatusMessage = fmt.Sprintf("Label '%s' %sed on v%d", msg.label, msg.action, msg.version)
+		m.state.StatusMessage = fmt.Sprintf("Label '%s' %s v%d", msg.label, labelActionPhrases[msg.action], msg.version)
 
 		// Trigger history refresh
 		return m, m.refreshHistory()
@@ -697,7 +703,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		// Refresh tags on the entry
-		m.state.StatusMessage = fmt.Sprintf("Tag '%s' %sed", msg.key, msg.action)
+		m.state.StatusMessage = fmt.Sprintf("Tag '%s' %s", msg.key, tagActionPhrases[msg.action])
 		return m, tea.Batch(
 			m.refreshTags(),
 			tea.Tick(3*time.Second, func(t time.Time) tea.Msg {
