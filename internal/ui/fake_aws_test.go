@@ -2,17 +2,13 @@ package ui
 
 import (
 	"context"
-	"fmt"
-	"io"
-	"net/http"
-	"net/http/httptest"
-	"path/filepath"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/yachiko/clerk/internal/aws"
 	"github.com/yachiko/clerk/internal/cache"
 	"github.com/yachiko/clerk/internal/config"
+	"github.com/yachiko/clerk/internal/testutil/fakeaws"
 )
 
 // awsHandler answers one JSON-protocol AWS call, identified by its
@@ -23,36 +19,13 @@ type awsHandler func(target string, body []byte) (int, string)
 // and whose cache lives in a temporary home directory.
 func newFakeAWSModel(t *testing.T, backend string, handle awsHandler) Model {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		target := r.Header.Get("X-Amz-Target")
-		if target == "" {
-			w.Header().Set("Content-Type", "text/xml")
-			_, _ = fmt.Fprint(w, `<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult><Arn>arn:aws:iam::111111111111:user/x</Arn><UserId>X</UserId><Account>111111111111</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`)
-			return
-		}
-		status, response := handle(target, body)
-		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
-		w.WriteHeader(status)
-		_, _ = fmt.Fprint(w, response)
-	}))
-	t.Cleanup(srv.Close)
-
-	home := t.TempDir()
-	for name, value := range map[string]string{
-		"HOME":                        home,
-		"AWS_CONFIG_FILE":             filepath.Join(home, "config"),
-		"AWS_SHARED_CREDENTIALS_FILE": filepath.Join(home, "credentials"),
-		"AWS_PROFILE":                 "",
-		"AWS_ENDPOINT_URL":            srv.URL,
-		"AWS_ACCESS_KEY_ID":           "AKIAFAKE",
-		"AWS_SECRET_ACCESS_KEY":       "fake",
-		"AWS_SESSION_TOKEN":           "",
-		"AWS_REGION":                  "eu-west-1",
-		"AWS_EC2_METADATA_DISABLED":   "true",
-	} {
-		t.Setenv(name, value)
-	}
+	fakeaws.Start(t, &fakeaws.Server{
+		AccountID: "111111111111", CallerARN: "arn:aws:iam::111111111111:user/x", Region: "eu-west-1",
+		Respond: func(r fakeaws.Request) (int, any) {
+			status, response := handle(r.Target, r.Body)
+			return status, []byte(response)
+		},
+	})
 
 	client, err := aws.NewClient(context.Background(), aws.ClientOptions{Backend: backend})
 	if err != nil {

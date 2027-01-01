@@ -6,10 +6,11 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/yachiko/clerk/internal/testutil/fakeaws"
 )
 
 var _ = Describe("delete", func() {
-	var server *fakeAWS
+	var server *fakeaws.Server
 
 	// answer makes stdin look like a terminal at which text is typed after delay.
 	answer := func(text string, delay time.Duration) {
@@ -30,12 +31,12 @@ var _ = Describe("delete", func() {
 	}
 
 	BeforeEach(func() {
-		server = startFakeAWS(map[string]func(map[string]any) any{
+		server = fakeaws.Start(GinkgoT(), &fakeaws.Server{Respond: fakeaws.Handlers(map[string]func(map[string]any) any{
 			"GetParameter": func(input map[string]any) any {
 				return map[string]any{"Parameter": map[string]any{"Name": input["Name"], "Type": "String", "Version": 1}}
 			},
 			"DeleteParameter": func(map[string]any) any { return map[string]any{} },
-		})
+		})})
 		previous := stdinIsTerminal
 		DeferCleanup(func() { stdinIsTerminal = previous })
 		stdinIsTerminal = func() bool { return false }
@@ -48,29 +49,29 @@ var _ = Describe("delete", func() {
 		answer("delete me\n", deleteTimeout+300*time.Millisecond)
 
 		captureStdout(func() { Expect(runClerk("delete", "/p")).To(Succeed()) })
-		Expect(server.operations()).To(Equal([]string{"GetParameter", "DeleteParameter"}))
+		Expect(server.Operations()).To(Equal([]string{"GetParameter", "DeleteParameter"}))
 	})
 
 	It("deletes nothing when the confirmation differs", func() {
 		answer("yes\n", 0)
 		captureStdout(func() { Expect(runClerk("delete", "/p")).To(Succeed()) })
-		Expect(server.operations()).To(Equal([]string{"GetParameter"}))
+		Expect(server.Operations()).To(Equal([]string{"GetParameter"}))
 	})
 
 	It("requires --force without a terminal", func() {
 		Expect(runClerk("delete", "/p")).To(MatchError(ContainSubstring("--force")))
-		Expect(server.operations()).To(BeEmpty())
+		Expect(server.Operations()).To(BeEmpty())
 	})
 
 	It("requires --force with JSON output, even at a terminal", func() {
 		answer("delete me\n", 0)
 		Expect(runClerk("delete", "/p", "--output", "json")).To(MatchError(ContainSubstring("--force")))
-		Expect(server.operations()).To(BeEmpty())
+		Expect(server.Operations()).To(BeEmpty())
 	})
 
 	It("does not ask with --force", func() {
 		out := captureStdout(func() { Expect(runClerk("delete", "/p", "--force", "--output", "json")).To(Succeed()) })
 		Expect(out).To(MatchJSON(`{"name": "/p", "deleted": true, "message": "Parameter '/p' has been deleted"}`))
-		Expect(server.operations()).To(Equal([]string{"GetParameter", "DeleteParameter"}))
+		Expect(server.Operations()).To(Equal([]string{"GetParameter", "DeleteParameter"}))
 	})
 })

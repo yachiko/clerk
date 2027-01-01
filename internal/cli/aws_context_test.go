@@ -5,24 +5,14 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/cobra"
 	"github.com/yachiko/clerk/internal/aws"
 	"github.com/yachiko/clerk/internal/config"
+	"github.com/yachiko/clerk/internal/testutil/fakeaws"
 )
-
-// clearAWSEnv isolates a spec from the developer's AWS environment.
-func clearAWSEnv() {
-	for _, entry := range os.Environ() {
-		if key, _, _ := strings.Cut(entry, "="); strings.HasPrefix(key, "AWS_") {
-			GinkgoT().Setenv(key, "")
-		}
-	}
-	GinkgoT().Setenv("AWS_EC2_METADATA_DISABLED", "true")
-}
 
 // writeSharedConfig points the SDK at shared files holding the given content.
 // The SDK computes its default paths at init, so changing HOME is not enough.
@@ -44,7 +34,7 @@ var _ = Describe("AWS context resolution", func() {
 
 	BeforeEach(func() {
 		globalOpts = GlobalOptions{}
-		clearAWSEnv()
+		fakeaws.ClearEnv(GinkgoT())
 		root = &cobra.Command{Use: "clerk"}
 		root.PersistentFlags().StringVar(&globalOpts.Region, "region", "", "")
 		root.PersistentFlags().StringVar(&globalOpts.Profile, "profile", "", "")
