@@ -3,10 +3,12 @@ package cache
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -228,6 +230,19 @@ func upsert(es []CacheEntry, e CacheEntry) []CacheEntry {
 	}
 	return append(es, cloneEntry(e))
 }
+
+// sameEntry reports whether a and b hold the same data. Unlike
+// reflect.DeepEqual it treats an entry as equal to its copy read back from
+// disk, which has no monotonic clock reading and no empty tag map.
+func sameEntry(a, b CacheEntry) bool {
+	return a.Name == b.Name && a.Type == b.Type && a.Version == b.Version &&
+		a.LastModifiedDate.Equal(b.LastModifiedDate) &&
+		maps.Equal(a.Tags, b.Tags) && a.TagsFetchedAt.Equal(b.TagsFetchedAt) &&
+		a.TagsComplete == b.TagsComplete && a.TagsError == b.TagsError &&
+		slices.EqualFunc(a.VersionHistory, b.VersionHistory, func(x, y VersionHistoryEntry) bool {
+			return x.Version == y.Version && x.Modified.Equal(y.Modified)
+		})
+}
 func remove(es []CacheEntry, name string) []CacheEntry {
 	for i := range es {
 		if es[i].Name == name {
@@ -283,11 +298,28 @@ type RefreshClient interface {
 	GetParameterTags(context.Context, string) (map[string]string, error)
 }
 
+// ErrTagsIncomplete reports that a refresh saved the complete result of the
+// inventory but was interrupted before it had fetched all tags.
+var ErrTagsIncomplete = errors.New("parameter inventory saved, but tags are incomplete")
+
+// Refresh replaces the cached inventory with the current one, in two phases.
+// The inventory is written as soon as it has been read, with the tags already
+// known. Missing and stale tags, which need one request per parameter, are
+// fetched after that by parallel workers and written at the end.
+//
+// If ctx ends during the second phase, the tags fetched so far are kept and the
+// error wraps ErrTagsIncomplete. The cache then still counts as fresh: its TTL
+// covers the inventory, while tags carry their own state in TagsComplete and
+// TagsFetchedAt. So an interrupted refresh is not repeated automatically, and
+// the next one fetches the remaining tags.
+//
+// cb is called with a total of 0 while parameters are discovered, and with the
+// number of tag requests as total while tags are fetched.
 func (m *Manager) Refresh(ctx context.Context, client RefreshClient, region string, parallel int, cb RefreshProgressCallback) error {
 	m.refreshMu.Lock()
 	defer m.refreshMu.Unlock()
-	if parallel < 1 {
-		parallel = 1
+	if cb == nil {
+		cb = func(int, int) {}
 	}
 	m.mu.Lock()
 	old := cloneData(m.data)
@@ -295,10 +327,33 @@ func (m *Manager) Refresh(ctx context.Context, client RefreshClient, region stri
 	// changes after this point need rebasing over the incoming snapshot.
 	m.changes = map[string]*CacheEntry{}
 	m.mu.Unlock()
-	prior := map[string]CacheEntry{}
-	for _, e := range old.Entries {
-		prior[e.Name] = e
+
+	es, complete, err := readInventory(ctx, client, old, cb)
+	if err != nil {
+		return err
 	}
+	inventory, err := m.saveInventory(old, es, region, complete)
+	if err != nil {
+		return err
+	}
+
+	stale := staleTagEntries(es, inventory)
+	fetched := fetchTags(ctx, client, stale, parallel, cb)
+	if len(fetched) > 0 {
+		if err := m.saveTags(inventory, fetched); err != nil {
+			return err
+		}
+	}
+	if len(fetched) < len(stale) {
+		return fmt.Errorf("%w (fetched %d of %d): %w", ErrTagsIncomplete, len(fetched), len(stale), ctx.Err())
+	}
+	return nil
+}
+
+// readInventory reads the parameter stream to its end, carrying over what old
+// knows beyond the parameter metadata.
+func readInventory(ctx context.Context, client RefreshClient, old *CacheData, cb RefreshProgressCallback) ([]CacheEntry, bool, error) {
+	prior := entriesByName(old.Entries)
 	ch := make(chan aws.ParameterMetadata, 100)
 	type streamResult struct {
 		result aws.DescribeResult
@@ -310,66 +365,34 @@ func (m *Manager) Refresh(ctx context.Context, client RefreshClient, region stri
 		streamDone <- streamResult{result: result, err: err}
 	}()
 	var es []CacheEntry
-	var esMu sync.Mutex
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, parallel)
-	done := 0
 	for p := range ch {
-		p := p
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			e := CacheEntry{Name: p.Name, Type: p.Type, Version: p.Version, LastModifiedDate: p.LastModifiedDate}
-			if old, ok := prior[p.Name]; ok {
-				e.Tags = old.Tags
-				e.TagsFetchedAt = old.TagsFetchedAt
-				e.TagsComplete = old.TagsComplete
-				e.TagsError = old.TagsError
-				e.VersionHistory = old.VersionHistory
-			}
-			if e.TagsFetchedAt.IsZero() || time.Since(e.TagsFetchedAt) >= tagTTL || !e.TagsComplete {
-				tags, err := client.GetParameterTags(ctx, p.Name)
-				if err != nil {
-					e.TagsError = err.Error()
-					e.TagsComplete = false
-				} else {
-					e.Tags = tags
-					e.TagsFetchedAt = time.Now()
-					e.TagsComplete = true
-					e.TagsError = ""
-				}
-			}
-			esMu.Lock()
-			es = append(es, e)
-			done++
-			if cb != nil {
-				cb(done, 0)
-			}
-			esMu.Unlock()
-		}()
+		e := CacheEntry{Name: p.Name, Type: p.Type, Version: p.Version, LastModifiedDate: p.LastModifiedDate}
+		if known, ok := prior[p.Name]; ok {
+			e.Tags = known.Tags
+			e.TagsFetchedAt = known.TagsFetchedAt
+			e.TagsComplete = known.TagsComplete
+			e.TagsError = known.TagsError
+			e.VersionHistory = known.VersionHistory
+		}
+		es = append(es, e)
+		cb(len(es), 0)
 	}
-	wg.Wait()
 	stream := <-streamDone
-	if stream.err != nil {
-		return stream.err
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	return m.withDiskLock(func(d *CacheData) error {
-		next := &CacheData{LastRefresh: time.Now(), Region: region, Incomplete: !stream.result.Complete, Entries: es}
-		if !stream.result.Complete {
+	return es, stream.result.Complete, stream.err
+}
+
+// saveInventory writes the inventory, rebased over changes made since old was
+// read, and returns the entries it stored.
+func (m *Manager) saveInventory(old *CacheData, es []CacheEntry, region string, complete bool) (map[string]CacheEntry, error) {
+	var stored map[string]CacheEntry
+	err := m.withDiskLock(func(d *CacheData) error {
+		next := &CacheData{LastRefresh: time.Now(), Region: region, Incomplete: !complete, Entries: slices.Clone(es)}
+		start := entriesByName(old.Entries)
+		current := entriesByName(d.Entries)
+		if !complete {
+			seen := entriesByName(es)
 			for _, e := range d.Entries {
-				found := false
-				for _, seen := range es {
-					if e.Name == seen.Name {
-						found = true
-						break
-					}
-				}
-				if !found {
+				if _, ok := seen[e.Name]; !ok {
 					next.Entries = append(next.Entries, cloneEntry(e))
 				}
 			}
@@ -377,19 +400,11 @@ func (m *Manager) Refresh(ctx context.Context, client RefreshClient, region stri
 		// Another process can have changed the disk snapshot while this refresh
 		// was in flight. Rebase those changes when they differ from our starting
 		// snapshot, rather than overwriting a successful local mutation.
-		start := map[string]CacheEntry{}
-		for _, e := range old.Entries {
-			start[e.Name] = e
-		}
-		current := map[string]CacheEntry{}
-		for _, e := range d.Entries {
-			current[e.Name] = e
-		}
 		for name, before := range start {
-			if _, stillPresent := current[name]; !stillPresent {
+			if now, stillPresent := current[name]; !stillPresent {
 				next.Entries = remove(next.Entries, name)
-			} else if !reflect.DeepEqual(before, current[name]) {
-				next.Entries = upsert(next.Entries, current[name])
+			} else if !sameEntry(before, now) {
+				next.Entries = upsert(next.Entries, now)
 			}
 		}
 		for name, now := range current {
@@ -397,20 +412,110 @@ func (m *Manager) Refresh(ctx context.Context, client RefreshClient, region stri
 				next.Entries = upsert(next.Entries, now)
 			}
 		}
-		m.mu.Lock()
-		changes := m.changes
-		m.changes = map[string]*CacheEntry{}
-		m.mu.Unlock()
-		for name, e := range changes {
-			if e == nil {
-				next.Entries = remove(next.Entries, name)
-			} else {
-				next.Entries = upsert(next.Entries, *e)
-			}
-		}
+		m.replayChanges(next)
 		*d = *next
+		stored = entriesByName(cloneData(next).Entries)
 		return nil
 	})
+	return stored, err
+}
+
+// saveTags adds fetched tags to the entries on disk. An entry that changed
+// since the inventory was stored keeps its newer state, and one that was
+// deleted stays deleted.
+func (m *Manager) saveTags(inventory map[string]CacheEntry, fetched []CacheEntry) error {
+	return m.withDiskLock(func(d *CacheData) error {
+		results := entriesByName(fetched)
+		for i, e := range d.Entries {
+			if result, ok := results[e.Name]; ok && sameEntry(e, inventory[e.Name]) {
+				d.Entries[i] = result
+			}
+		}
+		m.replayChanges(d)
+		return nil
+	})
+}
+
+// replayChanges applies the changes made through m since the last call.
+func (m *Manager) replayChanges(d *CacheData) {
+	m.mu.Lock()
+	changes := m.changes
+	m.changes = map[string]*CacheEntry{}
+	m.mu.Unlock()
+	for name, e := range changes {
+		if e == nil {
+			d.Entries = remove(d.Entries, name)
+		} else {
+			d.Entries = upsert(d.Entries, *e)
+		}
+	}
+}
+
+func entriesByName(es []CacheEntry) map[string]CacheEntry {
+	byName := make(map[string]CacheEntry, len(es))
+	for _, e := range es {
+		byName[e.Name] = e
+	}
+	return byName
+}
+
+// staleTagEntries returns the stored state of the discovered parameters whose
+// tags need fetching. The longest outdated come first, so that refreshes which
+// keep being interrupted still get to every parameter.
+func staleTagEntries(discovered []CacheEntry, inventory map[string]CacheEntry) []CacheEntry {
+	var stale []CacheEntry
+	for _, p := range discovered {
+		e, ok := inventory[p.Name]
+		if ok && (!e.TagsComplete || time.Since(e.TagsFetchedAt) >= tagTTL) {
+			stale = append(stale, e)
+		}
+	}
+	slices.SortStableFunc(stale, func(a, b CacheEntry) int { return a.TagsFetchedAt.Compare(b.TagsFetchedAt) })
+	return stale
+}
+
+// fetchTags fetches tags for es with at most parallel requests at a time. It
+// returns the entries with an outcome, leaving out those that ctx cut short.
+func fetchTags(ctx context.Context, client RefreshClient, es []CacheEntry, parallel int, cb RefreshProgressCallback) []CacheEntry {
+	fetched := make([]CacheEntry, 0, len(es))
+	next := 0
+	var mu sync.Mutex // guards fetched, next and calls to cb
+	var wg sync.WaitGroup
+	for range min(max(parallel, 1), len(es)) {
+		wg.Go(func() {
+			for {
+				mu.Lock()
+				if next == len(es) || ctx.Err() != nil {
+					mu.Unlock()
+					return
+				}
+				e := es[next]
+				next++
+				mu.Unlock()
+
+				tags, err := client.GetParameterTags(ctx, e.Name)
+				switch {
+				case err == nil:
+					e.Tags = tags
+					e.TagsFetchedAt = time.Now()
+					e.TagsComplete = true
+					e.TagsError = ""
+				case ctx.Err() != nil:
+					return
+				default:
+					e.TagsError = err.Error()
+					e.TagsComplete = false
+				}
+
+				mu.Lock()
+				fetched = append(fetched, e)
+				cb(len(fetched), len(es))
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	return fetched
 }
 
 func (m *Manager) Sort(es []CacheEntry, by string) []CacheEntry {
