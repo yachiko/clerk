@@ -511,7 +511,7 @@ func (m Model) renderDescribeView() string {
 		statusLine = errorStyle.Render("  ✗ " + truncateLine(m.state.ErrorMessage, m.state.Width-4))
 	} else if m.state.StatusMessage != "" {
 		statusLine = statusStyle.Render("  ✓ " + m.state.StatusMessage)
-	} else if m.state.OfflineMode {
+	} else if m.state.OfflineMode && m.describeUnavailable() {
 		if m.state.DescribeEntry != nil && m.state.DescribeEntry.Type == "SecureString" {
 			statusLine = warningStyle.Render("  [Offline - SecureString values not cached]")
 		} else {
@@ -544,6 +544,12 @@ func (m Model) renderDescribeView() string {
 	return view
 }
 
+// describeUnavailable reports whether the describe load failed, as opposed to
+// still running or having delivered at least the version history.
+func (m Model) describeUnavailable() bool {
+	return !m.state.DescribeLoading && len(m.state.DescribeHistory) == 0
+}
+
 // renderVersionHistoryPanel renders the version history panel
 func (m Model) renderVersionHistoryPanel(width, height int) string {
 	var lines []string
@@ -553,7 +559,7 @@ func (m Model) renderVersionHistoryPanel(width, height int) string {
 	lines = append(lines, header)
 	lines = append(lines, "")
 
-	if len(m.state.DescribeHistory) == 0 && !m.state.DescribeLoading {
+	if m.describeUnavailable() {
 		lines = append(lines, dimStyle.Render("Not available"))
 	} else if len(m.state.DescribeHistory) == 0 {
 		lines = append(lines, dimStyle.Render("Loading..."))
@@ -643,12 +649,13 @@ func (m Model) renderValuePanel(width, height int) string {
 	lines = append(lines, "")
 
 	if !m.state.DescribeValueLoaded {
-		if m.state.OfflineMode && m.state.DescribeEntry != nil && m.state.DescribeEntry.Type == "SecureString" {
+		offline := m.state.OfflineMode && m.describeUnavailable()
+		if offline && m.state.DescribeEntry != nil && m.state.DescribeEntry.Type == "SecureString" {
 			lines = append(lines, warningStyle.Render("SecureString - value not cached for security"))
 			lines = append(lines, "")
 			lines = append(lines, dimStyle.Render("Values are only available when connected to AWS."))
 			lines = append(lines, dimStyle.Render("Check your credentials and network connection."))
-		} else if m.state.OfflineMode {
+		} else if offline {
 			lines = append(lines, warningStyle.Render("Value unavailable in offline mode"))
 		} else if m.state.DescribeLoading || m.state.DescribeValueLoading {
 			lines = append(lines, dimStyle.Render("Loading..."))

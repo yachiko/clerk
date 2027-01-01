@@ -463,7 +463,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.refreshing = false
 		if msg.err != nil {
-			if len(m.state.Entries) > 0 {
+			m.state.OfflineMode = len(m.state.Entries) > 0
+			if m.state.OfflineMode {
 				return m, func() tea.Msg {
 					return errorMsg("Refresh failed, showing cached parameters: " + errorDetail(msg.err))
 				}
