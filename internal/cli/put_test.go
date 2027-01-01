@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"io"
 	"strings"
 	"testing/iotest"
 	"time"
@@ -72,4 +73,71 @@ var _ = Describe("confirmReplace", func() {
 		Expect(ok).To(BeFalse())
 		Expect(err).To(MatchError(ContainSubstring("broken")))
 	})
+})
+
+var _ = Describe("validatePutArgs", func() {
+	DescribeTable("requires exactly one source for the value",
+		func(args []string, file string, stdin, terminal bool, wantErrSub string) {
+			previousFile, previousStdin, previousTerminal := putFile, putStdin, stdinIsTerminal
+			DeferCleanup(func() { putFile, putStdin, stdinIsTerminal = previousFile, previousStdin, previousTerminal })
+			putFile, putStdin = file, stdin
+			stdinIsTerminal = func() bool { return terminal }
+
+			err := validatePutArgs(nil, args)
+			if wantErrSub == "" {
+				Expect(err).NotTo(HaveOccurred())
+				return
+			}
+			Expect(err).To(MatchError(ContainSubstring(wantErrSub)))
+		},
+		Entry("name only, at a terminal", []string{"/p"}, "", false, true, ""),
+		Entry("name only, without a terminal", []string{"/p"}, "", false, false, "a literal value, --file, or --stdin is required"),
+		Entry("literal value", []string{"/p", "v"}, "", false, false, ""),
+		Entry("--file", []string{"/p"}, "f", false, false, ""),
+		Entry("--stdin", []string{"/p"}, "", true, false, ""),
+		Entry("--file with --stdin", []string{"/p"}, "f", true, true, "cannot be used together"),
+		Entry("literal value with --stdin", []string{"/p", "v"}, "", true, true, "cannot be combined"),
+		Entry("no name", []string{}, "", false, true, "accepts a name"),
+	)
+})
+
+var _ = Describe("promptValue", func() {
+	// answer makes the prompt return each line in turn, then io.EOF.
+	answer := func(lines ...string) *[]string {
+		previous := readHidden
+		DeferCleanup(func() { readHidden = previous })
+		prompts := &[]string{}
+		readHidden = func(prompt string) (string, error) {
+			*prompts = append(*prompts, prompt)
+			if len(*prompts) > len(lines) {
+				return "", io.EOF
+			}
+			return lines[len(*prompts)-1], nil
+		}
+		return prompts
+	}
+
+	It("returns a value entered twice, keeping whitespace", func() {
+		prompts := answer(" s3cret ", " s3cret ")
+		Expect(promptValue("/dev/key")).To(Equal(" s3cret "))
+		Expect(*prompts).To(HaveLen(2))
+		Expect((*prompts)[0]).To(ContainSubstring("/dev/key"))
+	})
+
+	DescribeTable("rejects unusable input",
+		func(lines []string, wantErrSub string) {
+			answer(lines...)
+			value, err := promptValue("/dev/key")
+			Expect(err).To(MatchError(ContainSubstring(wantErrSub)))
+			Expect(value).To(BeEmpty())
+			if len(lines) > 0 && lines[0] != "" {
+				Expect(err.Error()).NotTo(ContainSubstring(lines[0]))
+			}
+		},
+		Entry("different entries", []string{"s3cret", "s3cert"}, "do not match"),
+		Entry("empty value", []string{""}, "cannot be empty"),
+		Entry("possibly truncated value", []string{strings.Repeat("x", maxPromptBytes+1)}, "--file or --stdin"),
+		Entry("no input", []string{}, "EOF"),
+		Entry("input ending before the repeat", []string{"s3cret"}, "EOF"),
+	)
 })
