@@ -231,6 +231,9 @@ unsupported. Automatic refresh is a startup freshness check, not a periodic moni
 ### Create Secrets
 
 ```bash
+# Create a secret, entering the value at a hidden prompt
+clerk put "/app/api_key"
+
 # Create a simple string secret
 clerk put "/app/api_key" "sk_live_abc123"
 
@@ -253,8 +256,12 @@ clerk put "/secure/secret" "value" --kms-key-id alias/my-key
 Positional values are always literal, including text equal to an existing filename.
 Use `--file` to read a file or `--stdin` to read standard input; these modes preserve
 leading/trailing whitespace and newlines exactly. Missing files fail. This replaces
-the old implicit filename detection and trimming behavior. For sensitive values,
-prefer file/stdin input to keep them out of shell history and process arguments.
+the old implicit filename detection and trimming behavior.
+
+For secrets, prefer the prompt, `--file` or `--stdin` over a positional value, which
+ends up in the shell history and the process list. With only a name, `put` asks for
+the value twice at the terminal without showing it. The prompt takes a single line of
+up to 1000 bytes; without a terminal, a value, `--file` or `--stdin` is required.
 
 If the parameter already exists, `put` shows its type, version, account and region
 and asks before replacing it. Pass `--overwrite` to skip the question. Without a

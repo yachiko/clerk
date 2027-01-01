@@ -44,7 +44,9 @@ var _ = Describe("put help", func() {
 				continue
 			}
 			fields := strings.Fields(args)
-			Expect(len(fields)).To(BeNumerically(">=", 2), line)
+			if len(fields) < 2 {
+				continue
+			}
 			// The second field is either a flag or the literal value, which
 			// must not look like a path.
 			Expect(strings.Trim(fields[1], `"`)).NotTo(MatchRegexp(`^(\.{0,2}|~)/`), line)

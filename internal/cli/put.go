@@ -16,6 +16,7 @@ import (
 	"github.com/yachiko/clerk/internal/cache"
 	"github.com/yachiko/clerk/internal/config"
 	"github.com/yachiko/clerk/internal/util"
+	"golang.org/x/term"
 )
 
 var (
@@ -35,12 +36,19 @@ func InitPutCommand() *cobra.Command {
 		Short: "Create or update a secret in AWS Parameter Store",
 		Long: `Create a new secret or update an existing one in AWS Parameter Store.
 
+Without a value, put asks for it at the terminal and does not show it. Prefer
+this, --file or --stdin for secrets: a positional value is visible in the process
+list and is saved in the shell history.
+
 Positional values are literal. Use --file or --stdin for exact bytes.
 
 Replacing an existing parameter asks for confirmation. Pass --overwrite to skip
 the question; it is required in scripts, with --stdin and with --output json.
 
 Examples:
+  # Create a secret, entering the value at a hidden prompt
+  clerk put "/dev/db_password"
+
   # Create a secret with a string value
   clerk put "/dev/db_password" "mypassword123"
 
@@ -79,8 +87,6 @@ func runPut(cmd *cobra.Command, args []string) error {
 	if err := requireWritableBackend(); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 
 	name := args[0]
 	valueOrFile := ""
@@ -99,7 +105,12 @@ func runPut(cmd *cobra.Command, args []string) error {
 	}
 	cfg := cfgMgr.Get()
 
-	value, err := resolveValue(valueOrFile, putFile, putStdin, os.Stdin)
+	var value string
+	if needsPrompt(args) {
+		value, err = promptValue(name)
+	} else {
+		value, err = resolveValue(valueOrFile, putFile, putStdin, os.Stdin)
+	}
 	if err != nil {
 		return fmt.Errorf("failed to resolve value: %w", err)
 	}
@@ -109,6 +120,10 @@ func runPut(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to parse tags: %w", err)
 	}
+
+	// The timeout starts here so that it does not cover time spent at the prompt.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 
 	// Create AWS client
 	awsOpts, err := resolveAWSOptions(cmd, cfg)
@@ -277,8 +292,55 @@ func confirmReplace(in io.Reader, out io.Writer, name string, existing *aws.Para
 }
 
 func isTerminal(f *os.File) bool {
-	info, err := f.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+	return term.IsTerminal(int(f.Fd()))
+}
+
+// maxPromptBytes is the longest value accepted at the prompt. Terminals cut off
+// longer lines without an error: macOS after 1024 bytes, Linux after 4096.
+const maxPromptBytes = 1000
+
+// Terminal access, replaced in tests.
+var (
+	stdinIsTerminal = func() bool { return isTerminal(os.Stdin) }
+	readHidden      = readHiddenLine
+)
+
+// readHiddenLine shows prompt on stderr and reads a line without echo.
+func readHiddenLine(prompt string) (string, error) {
+	fd := int(os.Stdin.Fd())
+	if state, err := term.GetState(fd); err == nil {
+		// Without this, Ctrl-C at the prompt leaves the terminal without echo.
+		util.NewSignalHandler().RegisterCleanup(func() {
+			_ = term.Restore(fd, state)
+			_, _ = fmt.Fprintln(os.Stderr)
+		})
+	}
+	_, _ = fmt.Fprint(os.Stderr, prompt)
+	line, err := term.ReadPassword(fd)
+	_, _ = fmt.Fprintln(os.Stderr)
+	return string(line), err
+}
+
+// promptValue asks for the value twice, so a typo in the hidden input is caught.
+func promptValue(name string) (string, error) {
+	value, err := readHidden(fmt.Sprintf("Value for %s: ", util.SanitizeTerminal(name)))
+	if err != nil {
+		return "", fmt.Errorf("read value: %w", err)
+	}
+	if value == "" {
+		return "", fmt.Errorf("value cannot be empty")
+	}
+	if len(value) > maxPromptBytes {
+		return "", fmt.Errorf("value is too long for the prompt (limit %d bytes); use --file or --stdin", maxPromptBytes)
+	}
+	repeated, err := readHidden("Repeat value: ")
+	if err != nil {
+		return "", fmt.Errorf("read repeated value: %w", err)
+	}
+	if value != repeated {
+		return "", fmt.Errorf("values do not match")
+	}
+	return value, nil
 }
 
 func validatePutArgs(cmd *cobra.Command, args []string) error {
@@ -291,10 +353,15 @@ func validatePutArgs(cmd *cobra.Command, args []string) error {
 	if len(args) == 2 && (putFile != "" || putStdin) {
 		return fmt.Errorf("literal value cannot be combined with --file or --stdin")
 	}
-	if len(args) == 1 && putFile == "" && !putStdin {
+	if needsPrompt(args) && !stdinIsTerminal() {
 		return fmt.Errorf("a literal value, --file, or --stdin is required")
 	}
 	return nil
+}
+
+// needsPrompt reports whether the arguments name no source for the value.
+func needsPrompt(args []string) bool {
+	return len(args) == 1 && putFile == "" && !putStdin
 }
 
 // resolveValue resolves the value from a file path or returns it directly
