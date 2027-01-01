@@ -133,6 +133,8 @@ func outputRefreshResult(prev, current cache.CacheStats, duration, ttl time.Dura
 			Added           int     `json:"added,omitempty"`
 			Removed         int     `json:"removed,omitempty"`
 			TagsIncomplete  bool    `json:"tags_incomplete,omitempty"`
+			// InventoryIncomplete means that describe_max_items cut the list short.
+			InventoryIncomplete bool `json:"inventory_incomplete,omitempty"`
 		}{
 			TotalParameters: current.TotalEntries,
 			PreviousCount:   prev.TotalEntries,
@@ -140,6 +142,8 @@ func outputRefreshResult(prev, current cache.CacheStats, duration, ttl time.Dura
 			LastRefresh:     current.LastRefresh.Format(time.RFC3339),
 			DurationSeconds: duration.Seconds(),
 			TagsIncomplete:  tagsIncomplete,
+
+			InventoryIncomplete: !current.Complete,
 		}
 
 		if current.TotalEntries > prev.TotalEntries {
@@ -155,9 +159,13 @@ func outputRefreshResult(prev, current cache.CacheStats, duration, ttl time.Dura
 
 	// Plain output
 	fmt.Println()
+	if !current.Complete {
+		color.Yellow("Parameter list cut off at the describe_max_items limit; the cache is incomplete")
+	}
 	if tagsIncomplete {
 		color.Yellow("Parameter inventory saved, but tags are incomplete")
-	} else {
+	}
+	if current.Complete && !tagsIncomplete {
 		color.Green("✓ Cache refreshed successfully")
 	}
 	fmt.Println()
@@ -177,9 +185,11 @@ func outputRefreshResult(prev, current cache.CacheStats, duration, ttl time.Dura
 
 	fmt.Printf("  Region: %s\n", current.Region)
 	fmt.Printf("  Duration: %.2fs\n", duration.Seconds())
-	validUntil := "already expired (cache_ttl is 0)"
-	if ttl > 0 {
-		validUntil = current.LastRefresh.Add(ttl).Format(time.RFC3339)
+	validUntil := current.LastRefresh.Add(ttl).Format(time.RFC3339)
+	if !current.Complete {
+		validUntil = "already expired (incomplete; it will be refreshed again)"
+	} else if ttl == 0 {
+		validUntil = "already expired (cache_ttl is 0)"
 	}
 	fmt.Printf("  Cache valid until: %s\n", validUntil)
 

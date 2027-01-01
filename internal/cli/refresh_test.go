@@ -13,7 +13,7 @@ import (
 	"github.com/yachiko/clerk/internal/cache"
 )
 
-// captureStdout returns everything fn writes to os.Stdout.
+// captureStdout returns everything fn writes to os.Stdout, directly or in color.
 func captureStdout(fn func()) string {
 	GinkgoHelper()
 	path := filepath.Join(GinkgoT().TempDir(), "stdout")
@@ -21,9 +21,9 @@ func captureStdout(fn func()) string {
 	Expect(err).NotTo(HaveOccurred())
 	defer func() { _ = f.Close() }()
 
-	original := os.Stdout
-	os.Stdout = f
-	defer func() { os.Stdout = original }()
+	originalStdout, originalColor := os.Stdout, color.Output
+	os.Stdout, color.Output = f, f
+	defer func() { os.Stdout, color.Output = originalStdout, originalColor }()
 	fn()
 
 	out, err := os.ReadFile(path)
@@ -37,7 +37,7 @@ var _ = Describe("outputRefreshResult", func() {
 	DescribeTable("reports cache validity from the configured TTL",
 		func(ttl time.Duration, want string) {
 			out := captureStdout(func() {
-				Expect(outputRefreshResult(cache.CacheStats{}, cache.CacheStats{LastRefresh: lastRefresh}, time.Second, ttl, false)).To(Succeed())
+				Expect(outputRefreshResult(cache.CacheStats{}, cache.CacheStats{LastRefresh: lastRefresh, Complete: true}, time.Second, ttl, false)).To(Succeed())
 			})
 			Expect(out).To(ContainSubstring(want))
 		},
@@ -46,15 +46,32 @@ var _ = Describe("outputRefreshResult", func() {
 		Entry("TTL of zero", time.Duration(0), "Cache valid until: already expired (cache_ttl is 0)\n"),
 	)
 
+	It("does not report a truncated inventory as valid", func() {
+		stats := cache.CacheStats{TotalEntries: 42, LastRefresh: lastRefresh}
+		out := captureStdout(func() {
+			Expect(outputRefreshResult(cache.CacheStats{}, stats, time.Second, time.Hour, false)).To(Succeed())
+		})
+		Expect(out).To(ContainSubstring("Cache valid until: already expired (incomplete; it will be refreshed again)\n"))
+		Expect(out).To(ContainSubstring("describe_max_items"))
+		Expect(out).NotTo(ContainSubstring("successfully"))
+
+		previous := globalOpts.Output
+		DeferCleanup(func() { globalOpts.Output = previous })
+		globalOpts.Output = "json"
+		out = captureStdout(func() {
+			Expect(outputRefreshResult(cache.CacheStats{}, stats, time.Second, time.Hour, false)).To(Succeed())
+		})
+		Expect(out).To(ContainSubstring(`"inventory_incomplete": true`))
+	})
+
 	Describe("when tags are incomplete", func() {
 		output := func(format string, tagsIncomplete bool) string {
 			GinkgoHelper()
-			previousOutput, previousColor := globalOpts.Output, color.Output
-			DeferCleanup(func() { globalOpts.Output, color.Output = previousOutput, previousColor })
+			previous := globalOpts.Output
+			DeferCleanup(func() { globalOpts.Output = previous })
 			globalOpts.Output = format
 			return captureStdout(func() {
-				color.Output = os.Stdout
-				stats := cache.CacheStats{TotalEntries: 42, LastRefresh: lastRefresh}
+				stats := cache.CacheStats{TotalEntries: 42, LastRefresh: lastRefresh, Complete: true}
 				Expect(outputRefreshResult(cache.CacheStats{}, stats, time.Second, time.Hour, tagsIncomplete)).To(Succeed())
 			})
 		}
@@ -68,13 +85,13 @@ var _ = Describe("outputRefreshResult", func() {
 
 		It("marks only a partial result in JSON", func() {
 			Expect(output("json", true)).To(And(ContainSubstring(`"tags_incomplete": true`), ContainSubstring(`"total_parameters": 42`)))
-			Expect(output("json", false)).NotTo(ContainSubstring("tags_incomplete"))
+			Expect(output("json", false)).NotTo(ContainSubstring("incomplete"))
 		})
 	})
 })
 
 var _ = Describe("reportRefresh", func() {
-	current := cache.CacheStats{TotalEntries: 42}
+	current := cache.CacheStats{TotalEntries: 42, Complete: true}
 
 	report := func(refreshErr error) (out string, err error) {
 		out = captureStdout(func() { err = reportRefresh(refreshErr, cache.CacheStats{}, current, time.Second, time.Hour) })
