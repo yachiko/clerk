@@ -58,6 +58,12 @@ func NewModel(client *aws.Client, cacheMgr *cache.Manager, cfg *config.Config) M
 	}
 }
 
+// Close clears a value that is still on the clipboard. Call it once the program
+// has ended, however it ended.
+func (m Model) Close() error {
+	return m.clipboard.Close()
+}
+
 // Init implements tea.Model
 func (m Model) Init() tea.Cmd {
 	return tea.Batch(
@@ -831,9 +837,6 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.refreshCancel != nil {
 			m.refreshCancel()
 			m.refreshCancel = nil
-		}
-		if m.clipboard != nil {
-			_ = m.clipboard.Close()
 		}
 		m.quitting = true
 		return m, tea.Quit
