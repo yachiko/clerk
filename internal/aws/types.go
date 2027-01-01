@@ -78,7 +78,10 @@ type TransferInput struct {
 // TransferResult records the completed remote steps. A non-nil error can be
 // returned with DestinationWritten true when a move could not delete its source.
 type TransferResult struct {
-	Source             *Parameter
+	Source *Parameter
+	// Destination is set once the written value has been read back. Its Tags are
+	// those on the parameter in AWS, including tags an overwrite left in place.
+	// Nil Tags mean they are unknown; a parameter without tags has an empty map.
 	Destination        *Parameter
 	DestinationWritten bool
 	SourceDeleted      bool
