@@ -122,7 +122,7 @@ type State struct {
 	StatusMessage string
 	ErrorMessage  string
 
-	// Offline mode
+	// OfflineMode is set while cached entries are shown because the last refresh failed.
 	OfflineMode bool
 	CacheAge    time.Duration
 }
