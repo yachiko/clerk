@@ -18,10 +18,15 @@ GOFMT := gofmt
 BINARY_NAME := clerk
 BINARY_PATH := bin/$(BINARY_NAME)
 
+# Starts a recipe line that stops moto when its shell exits, whatever the exit
+# status. It does not use $(MAKE), which would run the tests under "make -n" too.
+MOTO_STOP := docker-compose -f docker-compose.test.yml down
+STOP_MOTO_ON_EXIT := trap 'echo "Stopping moto server..."; $(MOTO_STOP)' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM;
+
 # Platforms for cross-compilation
 PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
 
-.PHONY: all build dev clean test coverage lint fmt fmt-check vet deps install uninstall tag test-unit test-integration test-all moto-start moto-stop help
+.PHONY: all build dev clean test coverage lint fmt fmt-check vet deps install uninstall tag test-unit test-verbose test-integration test-integration-large bench-integration test-all moto-start moto-stop help
 
 ## Default target
 all: deps lint test build
@@ -128,25 +133,22 @@ moto-start:
 ## Stop moto server
 moto-stop:
 	@echo "Stopping moto server..."
-	docker-compose -f docker-compose.test.yml down
+	$(MOTO_STOP)
 
 ## Run integration tests
 test-integration: build moto-start
 	@echo "Running integration tests..."
-	MOTO_ENDPOINT=http://localhost:5000 $(GOTEST) -v -count=1 -tags=integration ./internal/integration/...
-	$(MAKE) moto-stop
+	$(STOP_MOTO_ON_EXIT) MOTO_ENDPOINT=http://localhost:5000 $(GOTEST) -v -count=1 -tags=integration ./internal/integration/...
 
 ## Run integration tests with fixtures (hundreds of parameters)
 test-integration-large: build moto-start
 	@echo "Running large scale integration tests..."
-	MOTO_ENDPOINT=http://localhost:5000 $(GOTEST) -v -count=1 -tags=integration -timeout 10m ./internal/integration/... -ginkgo.label-filter=scale
-	$(MAKE) moto-stop
+	$(STOP_MOTO_ON_EXIT) MOTO_ENDPOINT=http://localhost:5000 $(GOTEST) -v -count=1 -tags=integration -timeout 10m ./internal/integration/... -ginkgo.label-filter=scale
 
 ## Run integration benchmarks
 bench-integration: build moto-start
 	@echo "Running integration benchmarks..."
-	MOTO_ENDPOINT=http://localhost:5000 $(GOTEST) -v -count=1 -tags=integration -bench=. -benchmem ./internal/integration/...
-	$(MAKE) moto-stop
+	$(STOP_MOTO_ON_EXIT) MOTO_ENDPOINT=http://localhost:5000 $(GOTEST) -v -count=1 -tags=integration -bench=. -benchmem ./internal/integration/...
 
 ## Run all tests (unit + integration)
 test-all: test-unit test-integration
