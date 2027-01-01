@@ -60,6 +60,58 @@ func apiErrorDetail(code, message string) string {
 	return code + ": " + message
 }
 
+// maxErrorLines limits how much of the view an error can take up.
+const maxErrorLines = 8
+
+// errorIndent is the width of the marker in front of an error.
+const errorIndent = 4
+
+// isLongError reports whether an error does not fit on one line.
+func (m Model) isLongError(text string) bool {
+	return m.state.Width > 0 && lipgloss.Width(text)+errorIndent > m.state.Width
+}
+
+// errorLines wraps the current error to the terminal width. It is cut short
+// only if the views would otherwise not fit the terminal height.
+func (m Model) errorLines() []string {
+	text, width := m.state.ErrorMessage, m.state.Width-errorIndent
+	if !m.isLongError(text) || width < 1 {
+		return []string{text}
+	}
+	// The describe view needs 16 lines besides the error.
+	limit := max(1, min(maxErrorLines, m.state.Height-16))
+	if limit == 1 {
+		return []string{truncateLine(text, width)}
+	}
+	lines := strings.Split(lipgloss.NewStyle().Width(width).Render(text), "\n")
+	if len(lines) > limit {
+		rest := strings.Join(strings.Fields(strings.Join(lines[limit-1:], " ")), " ")
+		lines = append(lines[:limit-1], truncateLine(rest, width))
+	}
+	return lines
+}
+
+// extraErrorLines is the number of lines an error takes from the view above it.
+func (m Model) extraErrorLines() int {
+	if m.state.ErrorMessage == "" {
+		return 0
+	}
+	return len(m.errorLines()) - 1
+}
+
+// renderError renders the current error for the status area.
+func (m Model) renderError() string {
+	lines := m.errorLines()
+	for i, line := range lines {
+		marker := "    "
+		if i == 0 {
+			marker = "  ✗ "
+		}
+		lines[i] = errorStyle.Render(marker + strings.TrimRight(line, " "))
+	}
+	return strings.Join(lines, "\n")
+}
+
 // truncateLine shortens text to width columns, marking the cut with an
 // ellipsis. A non-positive width means that the terminal size is unknown.
 func truncateLine(text string, width int) string {

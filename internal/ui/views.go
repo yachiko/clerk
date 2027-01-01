@@ -253,7 +253,7 @@ func (m Model) renderBrowseView() string {
 	if rowCount == 0 {
 		lines = append(lines, dimStyle.Render("    No parameters found"))
 		// Pad with empty lines to fill space
-		for i := len(lines); i < m.state.Height-3; i++ {
+		for i := len(lines); i < m.state.Height-3-m.extraErrorLines(); i++ {
 			lines = append(lines, "")
 		}
 	} else {
@@ -276,7 +276,7 @@ func (m Model) renderBrowseView() string {
 		lines = append(lines, itemLines...)
 
 		// Pad with empty lines to fill space
-		for len(lines) < m.state.Height-3 {
+		for len(lines) < m.state.Height-3-m.extraErrorLines() {
 			lines = append(lines, "")
 		}
 	}
@@ -287,7 +287,7 @@ func (m Model) renderBrowseView() string {
 	// Status/Error message
 	var statusLine string
 	if m.state.ErrorMessage != "" {
-		statusLine = errorStyle.Render("  ✗ " + truncateLine(m.state.ErrorMessage, m.state.Width-4))
+		statusLine = m.renderError()
 	} else if m.state.StatusMessage != "" {
 		statusLine = statusStyle.Render("  ✓ " + m.state.StatusMessage)
 	} else {
@@ -508,7 +508,7 @@ func (m Model) renderDescribeView() string {
 	}
 
 	// Calculate available height for panels
-	panelHeight := m.state.Height - 8
+	panelHeight := m.state.Height - 8 - m.extraErrorLines()
 	if panelHeight < 10 {
 		panelHeight = 10
 	}
@@ -525,7 +525,7 @@ func (m Model) renderDescribeView() string {
 
 	// Besides the box and the panels there are six lines: title, blank, two
 	// separators, status and help.
-	linesUsed := lipgloss.Height(box) + lipgloss.Height(panels) + 6
+	linesUsed := lipgloss.Height(box) + lipgloss.Height(panels) + 6 + m.extraErrorLines()
 	// Pad to fill space (similar to browse view)
 	for linesUsed < m.state.Height {
 		output = append(output, "")
@@ -538,7 +538,7 @@ func (m Model) renderDescribeView() string {
 	// Status/Error message
 	var statusLine string
 	if m.state.ErrorMessage != "" {
-		statusLine = errorStyle.Render("  ✗ " + truncateLine(m.state.ErrorMessage, m.state.Width-4))
+		statusLine = m.renderError()
 	} else if m.state.StatusMessage != "" {
 		statusLine = statusStyle.Render("  ✓ " + m.state.StatusMessage)
 	} else if m.state.OfflineMode && m.describeUnavailable() {

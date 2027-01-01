@@ -121,6 +121,7 @@ type State struct {
 	// Messages
 	StatusMessage string
 	ErrorMessage  string
+	ErrorHeld     bool // ErrorMessage needs several lines and stays until a key is pressed
 
 	// OfflineMode is set while cached entries are shown because the last refresh failed.
 	OfflineMode bool
