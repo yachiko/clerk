@@ -732,6 +732,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		)
 
 	case tagsRefreshMsg:
+		var cmd tea.Cmd
 		if msg.generation == m.state.DescribeGeneration && msg.name == m.state.DescribeParamName && m.state.DescribeEntry != nil {
 			m.state.DescribeEntry.Tags = msg.tags
 			for i := range m.state.Entries {
@@ -742,12 +743,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if entry, ok := m.cache.Get(msg.name); ok {
 				entry.Tags, entry.TagsComplete, entry.TagsError, entry.TagsFetchedAt = msg.tags, true, "", time.Now()
 				if err := m.cache.Update(*entry); err != nil {
-					m.state.ErrorMessage = "Tags updated remotely but cache update failed: " + err.Error()
+					cmd = func() tea.Msg {
+						return errorMsg("Tags updated remotely but cache update failed: " + err.Error())
+					}
 				}
 			}
 			m.filterEntries()
 		}
-		return m, nil
+		return m, cmd
 
 	case historyRefreshMsg:
 		if msg.generation != m.state.DescribeGeneration || msg.name != m.state.DescribeParamName || m.state.Mode != ViewModeDescribe {
@@ -1277,7 +1280,7 @@ func (m Model) handleDescribeKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.state.LabelSuggestions = entry.Labels // Show only labels on this version
 				m.state.LabelSuggestionIndex = 0        // Pre-select first
 			} else {
-				m.state.ErrorMessage = "No labels on this version"
+				return m, func() tea.Msg { return errorMsg("No labels on this version") }
 			}
 		}
 		return m, nil
@@ -1304,7 +1307,7 @@ func (m Model) handleDescribeKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.state.LabelSuggestions = allLabels
 				m.state.LabelSuggestionIndex = 0
 			} else {
-				m.state.ErrorMessage = "No labels to move"
+				return m, func() tea.Msg { return errorMsg("No labels to move") }
 			}
 		}
 		return m, nil
@@ -1335,7 +1338,7 @@ func (m Model) handleDescribeKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.state.TagSuggestions = keys
 			m.state.TagSuggestionIndex = 0
 		} else {
-			m.state.ErrorMessage = "No tags on this parameter"
+			return m, func() tea.Msg { return errorMsg("No tags on this parameter") }
 		}
 		return m, nil
 
@@ -1940,7 +1943,7 @@ func (m Model) handleConfirmKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	switch msg.String() {
-	case "esc":
+	case "esc", "ctrl+c":
 		m.state.Confirm = ConfirmState{}
 		return m, nil
 
