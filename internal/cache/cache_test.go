@@ -45,6 +45,21 @@ var _ = Describe("cache.Manager", func() {
 		})
 	})
 
+	DescribeTable("refuses an account or region that gives no safe path of its own",
+		func(region, accountID, wantErrSub string) {
+			manager, err := NewManager(&config.Config{CacheTTL: time.Hour}, region, accountID)
+			Expect(err).To(MatchError(ContainSubstring(wantErrSub)))
+			Expect(manager).To(BeNil())
+		},
+		Entry("empty account", "us-east-1", "", "account ID"),
+		Entry("empty region", "", "123456789012", "region"),
+		Entry("slash in account", "us-east-1", "1/2", "account ID"),
+		Entry("backslash in account", "us-east-1", `1\2`, "account ID"),
+		Entry("parent directory as account", "us-east-1", "..", "account ID"),
+		Entry("slash in region", "../us-east-1", "123456789012", "region"),
+		Entry("backslash in region", `..\us-east-1`, "123456789012", "region"),
+	)
+
 	It("uses a separate namespace for Secrets Manager metadata", func() {
 		manager, err := NewManager(&config.Config{CacheTTL: time.Hour}, "us-east-1", "123456789012", "secretsmanager")
 		Expect(err).NotTo(HaveOccurred())

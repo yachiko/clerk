@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,7 +32,15 @@ type Manager struct {
 	changes           map[string]*CacheEntry
 }
 
+// NewManager opens the cache of one account and region. Both are required:
+// without them, different accounts would share a file.
 func NewManager(cfg *config.Config, region, accountID string, backend ...string) (*Manager, error) {
+	if err := validatePathPart("AWS account ID", accountID); err != nil {
+		return nil, err
+	}
+	if err := validatePathPart("AWS region", region); err != nil {
+		return nil, err
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get home directory: %w", err)
@@ -48,6 +57,17 @@ func NewManager(cfg *config.Config, region, accountID string, backend ...string)
 		m.data.LastRefreshError = "cache ignored: " + err.Error()
 	}
 	return m, nil
+}
+
+// validatePathPart checks a value that becomes one element of the cache path.
+func validatePathPart(what, value string) error {
+	if value == "" {
+		return fmt.Errorf("%s is unknown", what)
+	}
+	if value == "." || value == ".." || strings.ContainsAny(value, `/\`) {
+		return fmt.Errorf("invalid %s %q", what, value)
+	}
+	return nil
 }
 
 func cloneEntry(e CacheEntry) CacheEntry {
