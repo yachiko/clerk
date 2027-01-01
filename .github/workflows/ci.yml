@@ -59,3 +59,30 @@ jobs:
 
       - name: Scan for known vulnerabilities
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  integration:
+    name: Integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      moto:
+        image: motoserver/moto:5.2.7@sha256:9d6a02f85c40484818cece7a5f54cb27ca4a5eabcfe395c8da1462dcd4997219
+        ports:
+          - 5000:5000
+    env:
+      MOTO_ENDPOINT: http://localhost:5000
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v6
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # The suite skips itself when moto is unreachable, which would pass.
+      - name: Wait for moto
+        run: curl -sSf -o /dev/null --retry 30 --retry-delay 1 --retry-all-errors "$MOTO_ENDPOINT/moto-api/"
+
+      # The suite runs a built binary that the test cache does not track.
+      - name: Integration tests
+        run: go test -v -count=1 -tags=integration ./internal/integration/... -ginkgo.label-filter='!scale'
