@@ -640,7 +640,7 @@ func (m Model) renderValuePanel(width, height int) string {
 
 	lines = append(lines, "")
 
-	if m.state.DescribeValue == "" {
+	if !m.state.DescribeValueLoaded {
 		if m.state.OfflineMode && m.state.DescribeEntry != nil && m.state.DescribeEntry.Type == "SecureString" {
 			lines = append(lines, warningStyle.Render("SecureString - value not cached for security"))
 			lines = append(lines, "")
@@ -648,8 +648,12 @@ func (m Model) renderValuePanel(width, height int) string {
 			lines = append(lines, dimStyle.Render("Check your credentials and network connection."))
 		} else if m.state.OfflineMode {
 			lines = append(lines, warningStyle.Render("Value unavailable in offline mode"))
-		} else {
+		} else if m.state.DescribeLoading || m.state.DescribeValueLoading {
 			lines = append(lines, dimStyle.Render("Loading..."))
+		} else if m.state.DescribeMasked {
+			lines = append(lines, maskedStyle.Render("********"))
+		} else {
+			lines = append(lines, dimStyle.Render("Value not loaded"))
 		}
 	} else {
 		value := m.state.DescribeValue
