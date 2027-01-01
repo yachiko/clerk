@@ -464,10 +464,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshing = false
 		if msg.err != nil {
 			if len(m.state.Entries) > 0 {
-				m.state.StatusMessage = "Refresh failed; showing cached parameters"
-			} else {
-				m.state.ErrorMessage = "Refresh failed: " + msg.err.Error()
+				return m, func() tea.Msg {
+					return errorMsg("Refresh failed, showing cached parameters: " + errorDetail(msg.err))
+				}
 			}
+			m.state.ErrorMessage = "Refresh failed: " + errorDetail(msg.err)
 			return m, nil
 		}
 		// Load entries from cache. An empty result is a valid answer from AWS,
@@ -537,7 +538,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.state.DescribeValueLoading = false
-			return m, func() tea.Msg { return errorMsg("Failed to load version value: " + msg.err.Error()) }
+			return m, func() tea.Msg { return errorMsg("Load failed: " + errorDetail(msg.err)) }
 		}
 		for i := range m.state.DescribeHistory {
 			if m.state.DescribeHistory[i].Version == msg.version {
@@ -1646,14 +1647,7 @@ func (m Model) loadDescribe(name string, generation uint64) tea.Cmd {
 		decrypt := m.config != nil && m.config.DecryptByDefault
 		param, err := m.client.GetParameter(ctx, name, decrypt)
 		if err != nil {
-			// Check if it's an auth/network error
-			errMsg := err.Error()
-			if strings.Contains(errMsg, "auth") || strings.Contains(errMsg, "credential") ||
-				strings.Contains(errMsg, "unauthorized") || strings.Contains(errMsg, "connection") ||
-				strings.Contains(errMsg, "network") {
-				return failed("Unable to retrieve secret value. Check your AWS credentials and network connection.")
-			}
-			return failed("Failed to load parameter: " + err.Error())
+			return failed("Load failed: " + errorDetail(err))
 		}
 
 		loaded := decrypt || param.Type == "String" || param.Type == "StringList"
@@ -1697,14 +1691,7 @@ func (m Model) copySecret(name string) tea.Cmd {
 
 		param, err := m.client.GetParameter(ctx, name, true)
 		if err != nil {
-			// Check if it's an auth/network error
-			errMsg := err.Error()
-			if strings.Contains(errMsg, "auth") || strings.Contains(errMsg, "credential") ||
-				strings.Contains(errMsg, "unauthorized") || strings.Contains(errMsg, "connection") ||
-				strings.Contains(errMsg, "network") {
-				return errorMsg("Unable to retrieve secret value. Check your AWS credentials and network connection.")
-			}
-			return errorMsg("Failed to get secret: " + err.Error())
+			return errorMsg("Copy failed: " + errorDetail(err))
 		}
 		if param.Binary {
 			return errorMsg("SecretBinary values are displayed as base64 and cannot be copied")
@@ -1742,7 +1729,7 @@ func (m Model) fetchSelectedForCopy() tea.Cmd {
 
 		param, err := m.getVersionPlaintext(ctx, name, version)
 		if err != nil {
-			return errorMsg("Failed to get secret: " + err.Error())
+			return errorMsg("Copy failed: " + errorDetail(err))
 		}
 		if param.Binary {
 			return errorMsg("SecretBinary values cannot be copied")

@@ -250,7 +250,7 @@ func (m Model) renderBrowseView() string {
 	// Status/Error message
 	var statusLine string
 	if m.state.ErrorMessage != "" {
-		statusLine = errorStyle.Render("  ✗ " + m.state.ErrorMessage)
+		statusLine = errorStyle.Render("  ✗ " + truncateLine(m.state.ErrorMessage, m.state.Width-4))
 	} else if m.state.StatusMessage != "" {
 		statusLine = statusStyle.Render("  ✓ " + m.state.StatusMessage)
 	} else {
@@ -508,7 +508,7 @@ func (m Model) renderDescribeView() string {
 	// Status/Error message
 	var statusLine string
 	if m.state.ErrorMessage != "" {
-		statusLine = errorStyle.Render("  ✗ " + m.state.ErrorMessage)
+		statusLine = errorStyle.Render("  ✗ " + truncateLine(m.state.ErrorMessage, m.state.Width-4))
 	} else if m.state.StatusMessage != "" {
 		statusLine = statusStyle.Render("  ✓ " + m.state.StatusMessage)
 	} else if m.state.OfflineMode {
