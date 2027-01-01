@@ -286,6 +286,10 @@ type historyRefreshMsg struct {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 
+	if _, ok := msg.(tea.KeyMsg); ok && m.state.ErrorHeld {
+		m.state.ErrorMessage, m.state.ErrorHeld = "", false
+	}
+
 	// Handle search input when active (before key processing)
 	if m.state.SearchActive {
 		if keyMsg, ok := msg.(tea.KeyMsg); ok {
@@ -508,7 +512,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case statusMsg:
 		m.state.StatusMessage = string(msg)
-		m.state.ErrorMessage = ""
+		m.state.ErrorMessage, m.state.ErrorHeld = "", false
 		return m, tea.Tick(3*time.Second, func(t time.Time) tea.Msg {
 			return clearStatusMsg{}
 		})
@@ -516,13 +520,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case errorMsg:
 		m.state.ErrorMessage = string(msg)
 		m.state.StatusMessage = ""
+		m.state.ErrorHeld = m.isLongError(string(msg))
+		m.adjustScroll() // the error may have taken lines from the list
+		if m.state.ErrorHeld {
+			return m, nil
+		}
 		return m, tea.Tick(5*time.Second, func(t time.Time) tea.Msg {
 			return clearStatusMsg{}
 		})
 
 	case clearStatusMsg:
 		m.state.StatusMessage = ""
-		m.state.ErrorMessage = ""
+		if !m.state.ErrorHeld {
+			m.state.ErrorMessage = ""
+		}
 		return m, nil
 
 	case describeLoadedMsg:
@@ -1647,7 +1658,7 @@ func (m *Model) adjustScroll() {
 // visibleRows returns number of visible rows
 func (m *Model) visibleRows() int {
 	// Subtract: title(1) + search(1) + header(1) + separator(1) + footer(1) + status(1) + help(1) = 7 lines
-	rows := m.state.Height - 7
+	rows := m.state.Height - 7 - m.extraErrorLines()
 	if rows < 5 {
 		rows = 5
 	}
