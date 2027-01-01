@@ -6,7 +6,7 @@ Thanks for your interest in improving Clerk. This guide covers what you need to 
 
 | Tool   | Version | Why                                                       |
 | ------ | ------- | --------------------------------------------------------- |
-| Go     | 1.25+   | Matches `go.mod`.                                         |
+| Go     | 1.26+   | Matches `go.mod`.                                         |
 | Docker | any     | Spins up [moto](https://github.com/getmoto/moto) for integration tests. |
 | Make   | any     | Driver for all common tasks.                              |
 | AWS CLI| any     | Optional — handy for verifying Parameter Store state.     |
